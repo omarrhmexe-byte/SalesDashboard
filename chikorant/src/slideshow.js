@@ -76,8 +76,8 @@ export function buildSlides() {
       Object.assign(o, { kind: 'friend', note: f, section: 'friends', dur: DUR.friend, tone: 'warm', kicker: `Voice note ${notes.indexOf(f) + 1} · from ${f.from}` });
     } else if (/abu dhabi/i.test(text(s))) {
       Object.assign(o, { kind: 'flight', section: 'depart', dur: DUR.flight, kicker: 'BLR → AUH · 2,750 km' });
-    } else if (last && /birthday|goodbye|see you/i.test(text(s))) {
-      Object.assign(o, { kind: 'final', section: 'final', dur: DUR.final, tone: 'golden', kicker: 'Twenty-five' });
+    } else if (last && /home|goodbye|see you/i.test(text(s))) {
+      Object.assign(o, { kind: 'final', section: 'final', dur: DUR.final, tone: 'golden', kicker: 'Next stop · home' });
     } else if (/bangalore|bengaluru/i.test(text(s))) {
       Object.assign(o, { kind: 'photo', section: 'depart', dur: DUR.slide });
     } else {
@@ -99,7 +99,7 @@ export function buildSlides() {
     slides.splice(at, 0, { kind: 'flight', section: 'depart', dur: DUR.flight, kicker: 'BLR → AUH · 2,750 km', title: 'Abu Dhabi', caption: 'gets its girl back.' });
   }
   // and a proper final card if the config doesn't end on one
-  if (!slides.some((s) => s.kind === 'final')) slides.push({ kind: 'final', src: PORTRAIT, tone: 'golden', section: 'final', dur: DUR.final, kicker: 'Twenty-five', title: 'Happy birthday, Chikero', caption: '' });
+  if (!slides.some((s) => s.kind === 'final')) slides.push({ kind: 'final', src: PORTRAIT, tone: 'golden', section: 'final', dur: DUR.final, kicker: 'Next stop · home', title: 'Welcome home, Chikero', caption: '' });
   // the closing card: the lights go down and one lamp stays on
   slides.push({ kind: 'closing', section: 'final', dur: DUR.closing, title: '', caption: 'We’ll keep the light on.', sign: 'Love, everyone at Zyoin' });
   slides.forEach((s, i) => { s.i = i; s.side = i % 2 ? 'right' : 'left'; });

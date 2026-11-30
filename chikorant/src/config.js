@@ -53,7 +53,7 @@ export const PORTRAIT = 'm/chikero.jpg';
 export const ENDING = {
   title: 'GG · WP',
   lines: [
-    'Happy birthday, Chikero.',
+    'Safe flight home, Chikero.',
     'Abu Dhabi gets its girl back.',
     'Bangalore keeps the light on.',
     "You know you'll miss us.",
@@ -154,6 +154,6 @@ export const SLIDESHOW = {
     { src: P('05-tandon/sofa-film-laugh'), title: 'The quiet ones too', caption: 'Sofa, film camera, bread. Perfect days.' },
     { src: P('08-maria-solo/park'), title: 'Abu Dhabi', caption: 'gets its girl back.' },
     { src: P('08-maria-solo/leaf-crown-laugh'), title: 'Bangalore', caption: 'keeps the light on for you.' },
-    { src: P('08-maria-solo/leaf-crown-portrait'), title: 'Happy birthday, Chikero', caption: "Not goodbye. Just see you later. You know you'll miss us." },
+    { src: P('08-maria-solo/leaf-crown-portrait'), title: 'Welcome home, Chikero', caption: "Not goodbye. Just see you later. You know you'll miss us." },
   ],
 };

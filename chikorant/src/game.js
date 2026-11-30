@@ -922,7 +922,7 @@ export class Game {
     if (this.fwT <= 0) { this.fwT = 0.35 + Math.random() * 0.4; const c = this.cake.position; this.fireworks.launch(c.x + (Math.random() - 0.5) * 30 - Math.sin(p.yaw) * 20, c.z + (Math.random() - 0.5) * 30 - Math.cos(p.yaw) * 20); }
     if (Math.random() < dt * 3) this.confetti.burst(new THREE.Vector3(p.pos.x + (Math.random() - 0.5) * 16, 9, p.pos.z + (Math.random() - 0.5) * 16), 40, 6);
     this.vm.update(dt, { moving: false, speed: 0, onGround: true, lookDX: 0, lookDY: 0, lowered: true, tilt: 0 });
-    if (t > 1.5 && !this.bannerShown) { this.bannerShown = true; UI.banner('THE CAKE HAS DETONATED', 'HAPPY BIRTHDAY', 'MATCH WIN', 'win', 3000); sfx.win(); }
+    if (t > 1.5 && !this.bannerShown) { this.bannerShown = true; UI.banner('THE FAREWELL CAKE HAS DETONATED', 'SAFE FLIGHT HOME', 'MATCH WIN', 'win', 3000); sfx.win(); }
     if (t > 5.2) this.showEnd();
   }
   showEnd() {

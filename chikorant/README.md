@@ -1,6 +1,6 @@
 # CHIKORANT
 
-A short first-person tactical shooter made as a private birthday + farewell gift for Chikero.
+A short first-person tactical shooter made as a private farewell gift for Chikero as she heads home to Abu Dhabi.
 Built with Vite + three.js. Everything is procedural or bundled locally: all geometry, textures and sounds are generated at runtime. The only external request is Google Fonts.
 
 ## Run it

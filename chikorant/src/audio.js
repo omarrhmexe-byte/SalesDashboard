@@ -377,7 +377,7 @@ export const sfx = {
     [84, 88, 91].forEach((m, i) => tone(t + i * 0.08, 0.4, { type: 'square', freq: mtof(m), gain: 0.05, dec: 0.35 }));
     bell(t + 0.24, mtof(96), 0.1, 0.6, revIn);
   },
-  // Birthday detonation: huge boom, then a celebratory flourish (dhol roll, bell run, sparkles)
+  // Farewell-cake detonation: huge boom, then a celebratory flourish (dhol roll, bell run, sparkles)
   boom() {
     if (!ctx) return; const t = now();
     tone(t, 2.8, { freq: 58, f2: 22, gain: 1, a: 0.002, dec: 2.7 });
