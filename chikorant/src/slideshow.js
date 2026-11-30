@@ -7,10 +7,18 @@
 //
 // Everything degrades quietly: a missing photo becomes a coloured card, a missing voice note just
 // means no excerpt, no WebAudio means a silent film.
+//
+// Two showpiece segments sit inside it: the photo wormhole (src/wormhole.js) right after the opening
+// card, and the fast-cut vertical reel (src/reel.js) at the end of the crew / nights section, which
+// takes over the config's video slides and cuts on the score's beat clock.
 import './slideshow.css';
-import { SLIDESHOW, VOICE_NOTES, PORTRAIT } from './config.js';
+import { SLIDESHOW, VOICE_NOTES, PORTRAIT, MONTAGE_PHOTOS } from './config.js';
 import { getVolume, duck } from './audio.js';
 import { createScore } from './music.js';
+import { createWormhole, prepareAtlas, WORMHOLE_SECONDS } from './wormhole.js';
+import { createReel } from './reel.js';
+
+const PHONE = typeof navigator !== 'undefined' && (matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)));
 
 // ── fonts (a serif for captions; the display fonts are already on the page) ──
 if (typeof document !== 'undefined' && !document.getElementById('fsFont')) {
@@ -52,9 +60,11 @@ const FLAVOUR = [
   { re: /bangalore|bengaluru/i, tone: 'dusk', kicker: 'Staying put' },
 ];
 
-// Base durations (seconds). With the config's 18 slides the film runs ~100s; friend slides stretch
-// to fit their voice-note excerpt.
-const DUR = { opening: 5, slide: 4.3, video: 4.6, friend: 6.4, flight: 5.8, final: 7.6, closing: 4.6, silence: 1.8 };
+// Base durations (seconds). With the config's slides, the wormhole and the reel the film runs just
+// under two minutes; friend slides stretch to fit their voice-note excerpt, and the reel's exact
+// length follows the beat clock (12–17s).
+const DUR = { opening: 5, slide: 4.3, video: 4.6, friend: 6.4, flight: 5.8, final: 7.6, closing: 4.6, silence: 1.8, wormhole: WORMHOLE_SECONDS, reel: 15, wormholeFallback: 5 };
+const LANDING = /leaf-crown-portrait/;
 
 export function buildSlides() {
   const cfg = ((SLIDESHOW && SLIDESHOW.slides) || []).filter((s) => s && (s.src || s.video || s.title || s.caption));
@@ -63,6 +73,13 @@ export function buildSlides() {
   const text = (s) => `${s.title || ''} ${s.caption || ''}`;
   const slides = [];
   slides.push({ kind: 'opening', section: 'opening', dur: DUR.opening, title: 'A few things we never said out loud.', caption: 'So we’re saying them now.', kicker: 'Post-match' });
+  // the "here's everything" rush: a tunnel of every photo, landing on her leaf-crown portrait
+  const montage = (MONTAGE_PHOTOS || []).filter(Boolean);
+  if (montage.length) {
+    const last = cfg.length ? cfg[cfg.length - 1].src : null;
+    const portrait = montage.find((p) => LANDING.test(p)) || last || PORTRAIT;
+    slides.push({ kind: 'wormhole', section: 'rush', dur: DUR.wormhole, photos: montage, portrait, title: 'Here’s everything.', caption: '' });
+  }
 
   const used = new Set();
   let lastFriend = -1, seenFriend = false;
@@ -100,6 +117,22 @@ export function buildSlides() {
   }
   // and a proper final card if the config doesn't end on one
   if (!slides.some((s) => s.kind === 'final')) slides.push({ kind: 'final', src: PORTRAIT, tone: 'golden', section: 'final', dur: DUR.final, kicker: 'Next stop · home', title: 'Welcome home, Chikero', caption: '' });
+  // the reel: it takes over the run of video slides (the nights) and plays them as part of the cut;
+  // with no video slides it goes just before the departure. After it, soft piano until the flight.
+  {
+    const vids = slides.map((s, i) => (s.kind === 'photo' && s.video ? i : -1)).filter((i) => i >= 0);
+    let at, absorbed = [];
+    if (vids.length) {
+      const a = vids[0], b = vids[vids.length - 1];
+      if (slides.slice(a, b + 1).every((s) => s.kind === 'photo')) { absorbed = slides.splice(a, b - a + 1); at = a; }
+      else { for (let k = vids.length - 1; k >= 0; k--) absorbed.unshift(...slides.splice(vids[k], 1)); at = vids[vids.length - 1] - vids.length + 1; }
+    } else {
+      at = slides.findIndex((s) => s.section === 'depart' || s.kind === 'final'); if (at < 0) at = slides.length;
+    }
+    const videos = absorbed.filter((s) => s.video).map((s) => ({ src: s.src, label: (s.title || s.caption || '').replace(/\.$/, '').toLowerCase() }));
+    slides.splice(at, 0, { kind: 'reel', section: 'reel', dur: DUR.reel, videos, title: '', caption: '' });
+    for (let k = at + 1; k < slides.length && slides[k].section !== 'depart' && slides[k].kind !== 'final'; k++) if (slides[k].kind === 'photo') slides[k].section = 'depart';
+  }
   // the closing card: the lights go down and one lamp stays on
   slides.push({ kind: 'closing', section: 'final', dur: DUR.closing, title: '', caption: 'We’ll keep the light on.', sign: 'Love, everyone at Zyoin' });
   slides.forEach((s, i) => { s.i = i; s.side = i % 2 ? 'right' : 'left'; });
@@ -232,7 +265,12 @@ function slideEl(s) {
   const wide = photo && s.aspect > 1.25;
   let cls = `fs-slide fs-${s.kind} side-${s.side}`;
   let inner = '';
-  if (s.kind === 'opening') {
+  if (s.kind === 'wormhole') {
+    inner = `<div class="wh-host"></div><div class="wh-words"><p class="wh-line">${esc(s.title)}</p></div>
+      <div class="wh-land"><p class="wh-count"></p></div>`;
+  } else if (s.kind === 'reel') {
+    inner = '';
+  } else if (s.kind === 'opening') {
     inner = `<div class="fs-open"><div class="fs-kicker">${esc(s.kicker)}</div><p class="fs-line">${esc(s.title).split(' ').map((w, i) => `<span style="transition-delay:${0.7 + i * 0.16}s">${w}</span>`).join(' ')}</p><p class="fs-sub">${esc(s.caption)}</p></div><div class="fs-hint">Tap or press space to continue</div>`;
   } else if (s.kind === 'flight') {
     // the route draws itself across the Arabian Sea; her photo (if it loads) sits on the Abu Dhabi side
@@ -270,6 +308,11 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
   if (active) active.skip(true);
   const slides = buildSlides();
   slides.forEach(preloadMedia);
+  // the showpieces start loading now, while the opening card plays
+  slides.forEach((s) => {
+    if (s.kind === 'wormhole') s.atlas = prepareAtlas(s.photos, { phone: PHONE, portrait: s.portrait });
+    if (s.kind === 'reel') s.reel = createReel({ videos: s.videos });
+  });
 
   const film = document.createElement('div');
   film.className = 'film'; film.setAttribute('role', 'dialog'); film.setAttribute('aria-label', 'A short film for Chikero');
@@ -316,20 +359,78 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     return 0.9 + len + 1.7;
   }
 
+  // live segments (wormhole / reel): ticked from the film's clock, disposed when they leave
+  const segs = new Set();
+  let lastDisposed = null;
+  function retire(el) {
+    const seg = el && el._seg; if (!seg) return;
+    el._seg = null;
+    // keep drawing through the crossfade, then free everything
+    later(() => { lastDisposed = { kind: seg.kind, after: seg.dispose() }; segs.delete(seg); }, 1700);
+  }
+
+  function mountWormhole(s, el) {
+    const host = el.querySelector('.wh-host');
+    const wh = createWormhole(host, { atlas: s.atlas, phone: PHONE });
+    if (!wh) {
+      // no WebGL: her portrait, still, with the same words
+      if (s.atlas) s.atlas.dispose();
+      el.classList.add('wh-fallback');
+      host.innerHTML = `<img src="${esc(s.portrait)}" alt="">`;
+      s.len = DUR.wormholeFallback;
+      return null;
+    }
+    const count = el.querySelector('.wh-count');
+    let n = -1;
+    return {
+      kind: 'wormhole', inner: wh,
+      update(t) {
+        wh.update(t);
+        el.classList.toggle('w-words', t > 0.5 && t < 2.9);
+        el.classList.toggle('w-land', t > 10.9);
+        if (t > 10 && n < 0) { n = wh.photoCount; count.textContent = n > 1 ? `${n} photos. One of you.` : 'One of you.'; }
+      },
+      dispose() { return wh.dispose(); },
+    };
+  }
+
+  function mountReel(s, el, i) {
+    const reel = s.reel || createReel({ videos: s.videos });
+    s.reel = null;
+    el.appendChild(reel.el);
+    // cut on the score's beat: the groove drops on a bar line; with an mp3 (or no audio), 0.45s cuts
+    let clk = null;
+    if (music && music.enterReel && ctx) {
+      const c = music.enterReel();
+      if (c) clk = { dropAt: c.drop - ctx.currentTime + (ctx.outputLatency || ctx.baseLatency || 0), beat: c.beat };
+    }
+    if (!clk) clk = { dropAt: 1.8, beat: 0.9 };
+    reel.start(clk);
+    s.len = reel.duration;
+    // hand the next bar back to the piano just before the reel's last cut ends (a bar line)
+    const nextSection = (slides[i + 1] && slides[i + 1].section) || 'depart';
+    if (music) later(() => { if (idx === i) music.setSection(nextSection); }, Math.max(0, (s.len - 0.65) * 1000));
+    return { kind: 'reel', inner: reel, update: (t) => reel.update(t), dispose: () => reel.dispose() };
+  }
+
   function show(i) {
     stopVoice();
     const prev = cur;
-    if (prev) { prev.classList.remove('on'); prev.classList.add('off'); later(() => prev.remove(), 2200); }
+    if (prev) { prev.classList.remove('on'); prev.classList.add('off'); retire(prev); later(() => prev.remove(), 2200); }
     idx = i; const s = slides[i];
     if (!s) return finale();
     cur = slideEl(s);
     stage.appendChild(cur);
     slideStart = shownAt = performance.now();
     s.len = s.dur;
-    if (music) music.setSection(s.section);
+    if (music && s.kind !== 'reel') music.setSection(s.section);
+    if (s.kind === 'wormhole' || s.kind === 'reel') {
+      const seg = s.kind === 'wormhole' ? mountWormhole(s, cur) : mountReel(s, cur, i);
+      if (seg) { seg.t0 = slideStart; cur._seg = seg; segs.add(seg); seg.update(0); }
+    }
     // Ken Burns on the photo (and its blurred backdrop)
     const kb = KB[i % KB.length];
-    cur.querySelectorAll('video').forEach((v) => { v.muted = true; const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); });
+    cur.querySelectorAll('video:not([data-manual])').forEach((v) => { v.muted = true; const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); });
     cur.querySelectorAll('.fs-pic img, .fs-bg img, .fs-pic video, .fs-bg video').forEach((im) => {
       try { im.animate([{ transform: kb[0] }, { transform: kb[1] }], { duration: (s.dur + 2.5) * 1000, easing: 'linear', fill: 'both' }); } catch (e) { /* */ }
     });
@@ -374,6 +475,9 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     lastNow = now;
     if (music) music.setVolume(getVolume());
     if (voiceOut) voiceOut.gain.value = Math.min(1, getVolume() * 1.25);
+    const live = cur && cur._seg;
+    if (live) live.update((now - slideStart) / 1000);
+    segs.forEach((g) => { if (g !== live) g.update((now - g.t0) / 1000); });
     if (!started || ending) return;
     const s = slides[idx];
     if (s && (performance.now() - slideStart) / 1000 >= s.len) show(idx + 1);
@@ -392,6 +496,9 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     if (done) return; done = true; active = null;
     cancelAnimationFrame(raf); timers.forEach(clearTimeout);
     removeEventListener('keydown', onKey, true);
+    // free the showpieces now (GL context, textures, videos), not when the overlay is removed
+    segs.forEach((g) => { lastDisposed = { kind: g.kind, after: g.dispose() }; }); segs.clear();
+    slides.forEach((s) => { if (s.atlas) s.atlas.dispose(); if (s.reel) { s.reel.dispose(); s.reel = null; } });
     stopVoice(0.2);
     if (music) music.stop(); else if (musicP) musicP.then((m) => m && m.stop());
     duck(false);
@@ -449,6 +556,19 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     el: film, slides, next, skip,
     get index() { return idx; }, get started() { return started; }, get music() { return music; },
     get hold() { return hold; }, set hold(v) { hold = !!v; },
+    // debug / testing: jump to a slide (index or kind) at a given time into it
+    goto(target, t = 0) {
+      if (!started || done) return -1;
+      const i = typeof target === 'number' ? target : slides.findIndex((x) => x.kind === target);
+      if (i < 0) return -1;
+      if (i !== idx) show(i);
+      slideStart = performance.now() - t * 1000; shownAt = 0;
+      if (cur && cur._seg) cur._seg.t0 = slideStart;
+      return i;
+    },
+    get segment() { return cur && cur._seg ? cur._seg.inner : null; },
+    get lastDisposed() { return lastDisposed; },
+    get liveSegments() { return segs.size; },
   };
   return active;
 }

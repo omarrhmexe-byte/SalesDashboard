@@ -3,12 +3,19 @@
 // Nothing here is sampled or transcribed: the harmony is a hand-written progression in E♭ major
 // and the melody is composed at run time by a seeded generator (so it plays the same every time).
 //
-//   createScore(ctx, out)  -> { start, setSection, duck, finale, fadeOut, stop, setVolume }
+// The "reel" section (the fast-cut montage near the end of the film) lifts into an energetic,
+// still original groove in the same key and tempo: a double-time four-on-the-floor kick, claps,
+// off-beat hats, a pumping bass, syncopated chord plucks and a piano hook over vi-IV-I-V. It drops
+// back to soft piano when the reel ends.
+//
+//   createScore(ctx, out)  -> { start, setSection, enterReel, clock, duck, finale, fadeOut, stop, setVolume }
 //   renderOffline(seconds) -> AudioBuffer (used to test that the score is audible and never clips)
+//   TEMPO                  -> { bpm, beat, bar }  (the beat clock the film's reel cuts on)
 //
 // Graph:  notes -> barGain -> pianoBus -> tone LP -> dry ─┐
 //                                     └-> convolver -> wet ┤-> duck -> master -> comp -> out
 //         pad   -> padBus ---------------------------------┘
+//         drums/bass/plucks -> reelBus -> dry (+ a little reverb) ┘
 
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -38,12 +45,16 @@ const PROG = {
   friends: ['IV7', 'IVoV', 'iii7', 'vi7', 'ii9', 'bVII', 'IV7', 'Vsus'],
   moments: ['I', 'I_3', 'IV9', 'vi7', 'ii9', 'iii7', 'IV7', 'IVoV'],
   depart:  ['vi7', 'IV9', 'I_3', 'Vsus', 'vi7', 'bVII', 'ii9', 'IVoV'],
+  rush:    ['I', 'IV9', 'vi7', 'Vsus', 'I_3', 'IV7', 'ii9', 'bVII'],
 };
+// the reel groove: Cm7 - A♭maj7 - E♭ - B♭sus, one chord per bar
+const REEL_PROG = ['vi7', 'IV7', 'I', 'Vsus'];
 // how busy / loud each part of the film is (0..1)
-const INTENSITY = { opening: 0.12, intro: 0.32, friends: 0.82, moments: 0.55, depart: 0.38, final: 0.5 };
+const INTENSITY = { opening: 0.12, rush: 0.62, intro: 0.32, friends: 0.82, moments: 0.55, depart: 0.38, final: 0.5 };
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 
 const BPM = 64, BEAT = 60 / BPM, BAR = BEAT * 4;
+export const TEMPO = { bpm: BPM, beat: BEAT, bar: BAR };
 
 // Melody rhythms in beats: [start, length]. Phrases are built as call (2 bars) + varied answer (2 bars).
 const RHYTHMS = [
@@ -102,6 +113,80 @@ function pad(ctx, out, t, midis, dur, level, cutoff) {
   lp.connect(g); g.connect(out);
 }
 
+// ── reel instruments (all synthesized) ──────────────────────────────────────
+function noiseBuffer(ctx) {
+  const len = Math.floor(ctx.sampleRate * 1.2), b = ctx.createBuffer(1, len, ctx.sampleRate), d = b.getChannelData(0);
+  const r = mulberry32(9);
+  for (let i = 0; i < len; i++) d[i] = r() * 2 - 1;
+  return b;
+}
+function noiseHit(ctx, out, noise, t, { type = 'highpass', freq = 8000, q = 0.7, level = 0.1, decay = 0.05, len = 0.3, offset = 0 }) {
+  const src = ctx.createBufferSource(); src.buffer = noise;
+  const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+  const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + 0.002);
+  g.gain.setTargetAtTime(0, t + 0.004, decay);
+  src.connect(f); f.connect(g); g.connect(out);
+  src.start(t, Math.abs(offset) % 0.7); src.stop(t + len);
+}
+function drum(ctx, out, noise, t, kind, v) {
+  if (kind === 'kick') {
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(44, t + 0.11);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.5 * v, t + 0.003);
+    g.gain.setTargetAtTime(0, t + 0.02, 0.11);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.6);
+    noiseHit(ctx, out, noise, t, { freq: 3000, level: 0.05 * v, decay: 0.006, len: 0.04 }); // beater click
+  } else if (kind === 'clap') {
+    for (const [dt, l] of [[0, 0.5], [0.011, 0.6], [0.022, 1]]) noiseHit(ctx, out, noise, t + dt, { type: 'bandpass', freq: 1450, q: 0.9, level: 0.2 * v * l, decay: dt < 0.02 ? 0.007 : 0.07, len: 0.4, offset: t * 0.37 + dt });
+  } else if (kind === 'snare') {
+    noiseHit(ctx, out, noise, t, { type: 'bandpass', freq: 2200, q: 0.6, level: 0.13 * v, decay: 0.05, len: 0.3, offset: t * 0.53 });
+    const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(230, t); o.frequency.exponentialRampToValueAtTime(160, t + 0.06);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.07 * v, t); g.gain.setTargetAtTime(0, t + 0.005, 0.03);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.25);
+  } else if (kind === 'hat') {
+    noiseHit(ctx, out, noise, t, { freq: 7800, level: 0.045 * v, decay: 0.018, len: 0.12, offset: t * 0.71 });
+  } else if (kind === 'ohat') {
+    noiseHit(ctx, out, noise, t, { freq: 6800, level: 0.05 * v, decay: 0.07, len: 0.4, offset: t * 0.29 });
+  } else if (kind === 'crash') {
+    noiseHit(ctx, out, noise, t, { freq: 4200, q: 0.4, level: 0.07 * v, decay: 0.55, len: 2.4, offset: 0.1 });
+  }
+}
+// a filtered-noise swell that lands on the drop
+function riser(ctx, out, noise, t0, t1) {
+  const len = t1 - t0; if (len < 0.25) return;
+  const src = ctx.createBufferSource(); src.buffer = noise; src.loop = true;
+  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.6;
+  f.frequency.setValueAtTime(350, t0); f.frequency.exponentialRampToValueAtTime(7000, t1);
+  const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.09, t1 - 0.02); g.gain.linearRampToValueAtTime(0, t1 + 0.01);
+  src.connect(f); f.connect(g); g.connect(out); src.start(t0); src.stop(t1 + 0.05);
+}
+// round, pumping bass: sine + filtered saw
+function bassSynth(ctx, out, t, midi, vel, dur) {
+  const f = mtof(midi);
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 2.5;
+  lp.frequency.setValueAtTime(900, t); lp.frequency.setTargetAtTime(220, t + 0.005, 0.07);
+  const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.16 * vel, t + 0.008);
+  g.gain.setTargetAtTime(0.09 * vel, t + 0.01, 0.08); g.gain.setTargetAtTime(0, t + dur, 0.03);
+  for (const [type, a, det] of [['sine', 1, 0], ['sawtooth', 0.45, 5]]) {
+    const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; o.detune.value = det;
+    const og = ctx.createGain(); og.gain.value = a; o.connect(og); og.connect(lp); o.start(t); o.stop(t + dur + 0.25);
+  }
+  lp.connect(g); g.connect(out);
+}
+// bright chord pluck: two detuned squares through a closing lowpass
+function pluck(ctx, out, t, midi, vel, dur) {
+  const f = mtof(midi);
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 1.2;
+  lp.frequency.setValueAtTime(5200, t); lp.frequency.setTargetAtTime(900, t + 0.005, 0.09);
+  const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.035 * vel, t + 0.004);
+  g.gain.setTargetAtTime(0, t + 0.01, Math.min(0.22, dur * 0.5));
+  for (const det of [-9, 8]) {
+    const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = f; o.detune.value = det;
+    o.connect(lp); o.start(t); o.stop(t + dur + 0.6);
+  }
+  lp.connect(g); g.connect(out);
+}
+
 export function buildImpulse(ctx, seconds = 3.4, decay = 2.6) {
   const rate = ctx.sampleRate, len = Math.floor(rate * seconds);
   const buf = ctx.createBuffer(2, len, rate);
@@ -130,10 +215,65 @@ class Composer {
     this.finaleBar = -1;
   }
   setSection(s) { this.section = s; }
+  // the reel: `build` = open with one bar of build-up before the drop
+  enterReel(build) {
+    this.section = 'reel'; this.reelBuild = !!build; this.reelBuilt = false; this.reelIdx = 0; this.inReel = true;
+    // a two-bar hook, composed once (seeded) and repeated: E♭ major pentatonic, eighth-note groove
+    const r = this.rnd, PENT = [0, 2, 4, 7, 9];
+    const steps = [[0, 2], [3, 1], [4, 2], [6, 2], [8, 3], [11, 1], [12, 2], [14, 2]];
+    this.hook = [0, 1].map((bar) => steps.filter(([st], i) => i === 0 || (bar === 1 && st >= 12 ? false : r() < 0.82))
+      .map(([st, len]) => ({ st, len, m: KEY + PENT[Math.floor(r() * PENT.length)] + (r() < 0.55 ? 12 : 0) })));
+    this.hook[1].push({ st: 12, len: 4, m: KEY + 12 }); // the answer always lands on high E♭
+  }
+  reelBar() {
+    const k = this.reelIdx++;
+    const build = this.reelBuild; this.reelBuild = false;
+    if (build) this.reelBuilt = true;
+    const j = k - (this.reelBuilt ? 1 : 0); // bars since the drop
+    const name = build ? 'Vsus' : REEL_PROG[j % 4];
+    const ch = CH[name];
+    const S = 0.25; // one step = a sixteenth of a 64 bpm beat (an eighth of the double-time groove)
+    const notes = [], drums = [], synth = [];
+    const bassM = 36 + (((39 + ch.bass) - 36) % 12 + 12) % 12;
+    const voicing = this.voice(ch.tones, 60, 75);
+    if (build) {
+      // build-up: half-time kick, a snare roll that accelerates, the chord rings, the riser swells
+      for (let b = 0; b < 4; b++) drums.push({ t: b, kind: 'kick', v: 0.8 });
+      for (let st = 0; st < 14; st += st < 8 ? 2 : 1) drums.push({ t: st * S, kind: 'snare', v: 0.35 + (st / 16) * 0.6 });
+      for (let st = 14; st < 16; st += 0.5) drums.push({ t: st * S, kind: 'snare', v: 1 });
+      voicing.forEach((m, i) => notes.push({ t: i * 0.04, m, v: 0.34, d: 4 }));
+      notes.push({ t: 0, m: bassM, v: 0.55, d: 4 });
+      return { name, notes, drums, synth, pad: { midis: this.voice(ch.tones, 51, 65), level: 0.03, cutoff: 1400 }, bars: 1, reel: true, riser: true };
+    }
+    if (j % 4 === 0) drums.push({ t: 0, kind: 'crash', v: j === 0 ? 1 : 0.6 });
+    for (let st = 0; st < 16; st++) {
+      if (st % 2 === 0) drums.push({ t: st * S, kind: 'kick', v: st % 8 === 0 ? 1 : 0.9 });
+      if (st % 4 === 2) drums.push({ t: st * S, kind: 'clap', v: 1 });
+      drums.push({ t: st * S, kind: st % 2 ? 'ohat' : 'hat', v: st % 2 ? 1 : 0.7 });
+      // pumping off-beat bass, an octave pop at the end of each half
+      if (st % 2 === 1) synth.push({ kind: 'bass', t: st * S, m: bassM + (st === 7 || st === 15 ? 12 : 0), v: 1, d: S * 0.85 });
+    }
+    // syncopated chord plucks
+    for (const st of [0, 3, 6, 10, 12]) voicing.forEach((m) => synth.push({ kind: 'pluck', t: st * S, m, v: st === 0 ? 1 : 0.8, d: S * 1.6 }));
+    // the hook, on piano, an octave up, snapped to the chord on strong steps
+    for (const n of this.hook[j % 2]) {
+      const m = n.st % 4 === 0 ? this.snapToChord(n.m + 12, ch.tones) : n.m + 12;
+      notes.push({ t: n.st * S, m, v: 0.6, d: n.len * S * 1.1, mel: true });
+      notes.push({ t: n.st * S + 0.01, m: m - 12, v: 0.3, d: n.len * S });
+    }
+    notes.push({ t: 0, m: bassM + 12, v: 0.35, d: 2 });
+    return { name, notes, drums, synth, pad: { midis: this.voice(ch.tones, 51, 65), level: 0.022, cutoff: 1800 }, bars: 1, reel: true };
+  }
   // returns { chord, notes:[{t (beats), m, v, d (beats)}], pad:{midis, level, cutoff}|null, bars }
   nextBar() {
     const r = this.rnd;
     if (this.finaleBar >= 0) return this.finaleStep();
+    if (this.section === 'reel') return this.reelBar();
+    if (this.inReel) {
+      // back from the reel: straight down to soft piano, no slow fade of the intensity
+      this.inReel = false;
+      this.inten = INTENSITY[this.section] ?? 0.4; this.motif = null;
+    }
     const want = this.section === 'opening' ? 'intro' : this.section;
     if (PROG[want] && want !== this.prog) { this.prog = want; this.barIdx = 0; this.phraseBar = 0; this.motif = null; }
     const target = INTENSITY[this.section] ?? 0.4;
@@ -256,9 +396,14 @@ export function createScore(ctx, out, { volume = 0.8 } = {}) {
   const padBus = ctx.createGain(); padBus.gain.value = 1;
   pianoBus.connect(tone); tone.connect(dry); tone.connect(conv); padBus.connect(conv); padBus.connect(dry);
   conv.connect(wet); dry.connect(duckG); wet.connect(duckG); duckG.connect(master); master.connect(comp); comp.connect(out);
+  const reelBus = ctx.createGain(); reelBus.gain.value = 1;
+  const reelSend = ctx.createGain(); reelSend.gain.value = 0.12;
+  reelBus.connect(duckG); reelBus.connect(reelSend); reelSend.connect(conv);
+  let noise = null;
+  const getNoise = () => noise || (noise = noiseBuffer(ctx));
 
   const comp0 = new Composer(25);
-  let nextT = 0, timer = 0, running = false, ended = false, vol = volume;
+  let nextT = 0, timer = 0, running = false, ended = false, vol = volume, origin = 0;
   const bars = []; // {t, g} for cutting not-yet-played bars on finale / stop
 
   function scheduleBar() {
@@ -268,10 +413,21 @@ export function createScore(ctx, out, { volume = 0.8 } = {}) {
     const t0 = nextT;
     for (const n of bar.notes) piano(ctx, g, t0 + Math.max(0, n.t) * BEAT, n.m, n.v, n.d * BEAT);
     if (bar.pad) { const pg = ctx.createGain(); pg.connect(padBus); g.pad = pg; pad(ctx, pg, t0, bar.pad.midis, bar.bars * BAR, bar.pad.level, bar.pad.cutoff); }
-    bars.push({ t: t0, g });
+    if (bar.reel) {
+      const gr = ctx.createGain(); gr.connect(reelBus); g.reel = gr;
+      const nz = getNoise();
+      for (const d of bar.drums) drum(ctx, gr, nz, t0 + d.t * BEAT, d.kind, d.v);
+      for (const n of bar.synth) (n.kind === 'bass' ? bassSynth : pluck)(ctx, gr, t0 + n.t * BEAT, n.m, n.v, n.d * BEAT);
+      if (bar.riser) riser(ctx, gr, nz, t0 + BAR * 0.25, t0 + BAR);
+    }
+    bars.push({ t: t0, g, reel: !!bar.reel });
     while (bars.length > 6) bars.shift();
     nextT += bar.bars * BAR;
   }
+  const cut = (b, now, tc) => {
+    const gs = [b.g, b.g.pad, b.g.reel].filter(Boolean);
+    if (b.t > now + 0.02) gs.forEach((x) => x.gain.setValueAtTime(0, now)); else gs.forEach((x) => x.gain.setTargetAtTime(0, now, tc));
+  };
   function tick() {
     if (!running || ended) return;
     let guard = 0;
@@ -279,21 +435,40 @@ export function createScore(ctx, out, { volume = 0.8 } = {}) {
   }
   return {
     start(fadeIn = 2.5) {
-      running = true; nextT = ctx.currentTime + 0.12;
+      running = true; nextT = origin = ctx.currentTime + 0.12;
       master.gain.cancelScheduledValues(ctx.currentTime);
       master.gain.setValueAtTime(0, ctx.currentTime); master.gain.linearRampToValueAtTime(vol, ctx.currentTime + fadeIn);
       tick(); timer = setInterval(tick, 60);
     },
-    setSection(s) { comp0.setSection(s); },
+    setSection(s) {
+      const was = comp0.section;
+      if (s === was) return;
+      comp0.setSection(s);
+      if (was === 'reel' && running) {
+        // the reel normally ends on a bar line (the next bar is already piano). Cut short (a tap,
+        // SKIP), fade out the groove that is still queued and come back in right away.
+        const now = ctx.currentTime;
+        if (nextT - now > 0.8) { for (const b of bars) if (b.reel && b.t + BAR > now) cut(b, now, 0.08); nextT = now + 0.1; }
+      }
+    },
+    // Switch to the reel groove. Returns the beat clock: `drop` (AudioContext time of the downbeat
+    // where the full groove kicks in), `start` (when the reel music begins), beat and bar lengths.
+    enterReel() {
+      if (!running || ended) return null;
+      const now = ctx.currentTime;
+      const build = nextT - now < 1.5; // too close to the next bar line for a riser: build for a bar
+      comp0.enterReel(build);
+      if (!build) { const gr = ctx.createGain(); gr.connect(reelBus); riser(ctx, gr, getNoise(), now + 0.05, nextT); }
+      return { drop: nextT + (build ? BAR : 0), start: nextT, beat: BEAT, bar: BAR, bpm: BPM };
+    },
+    // the beat clock: origin = AudioContext time of beat 0; beats fall every `beat` seconds after it
+    clock() { return { origin, beat: BEAT, bar: BAR, bpm: BPM, now: ctx.currentTime }; },
     setVolume(v) { if (v === vol) return; vol = v; if (running) master.gain.setTargetAtTime(v, ctx.currentTime, 0.1); },
     duck(on) { duckG.gain.setTargetAtTime(on ? 0.28 : 1, ctx.currentTime, on ? 0.25 : 0.8); },
     finale() {
       // let whatever is ringing decay gently; drop bars that have not started yet; begin the cadence now
       const now = ctx.currentTime;
-      for (const b of bars) {
-        if (b.t > now + 0.02) { b.g.gain.setValueAtTime(0, now); if (b.g.pad) b.g.pad.gain.setValueAtTime(0, now); }
-        else { b.g.gain.setTargetAtTime(0, now, 0.6); if (b.g.pad) b.g.pad.gain.setTargetAtTime(0, now, 0.9); }
-      }
+      for (const b of bars) cut(b, now, b.reel ? 0.15 : 0.6);
       comp0.startFinale(); nextT = now + 0.15; ended = false; tick();
     },
     fadeOut(sec = 3) {
@@ -322,7 +497,11 @@ export async function renderOffline(seconds = 80, plan = null, sampleRate = 4410
   for (const [t, sec] of plan) if (sec === 'final') finaleAt = t;
   while (s._getNext() < seconds) {
     const t = s._getNext();
-    while (pi < plan.length && plan[pi][0] <= t + 0.45) { if (plan[pi][1] !== 'final') comp.setSection(plan[pi][1]); pi++; }
+    while (pi < plan.length && plan[pi][0] <= t + 0.45) {
+      const sec = plan[pi][1];
+      if (sec === 'reel') comp.enterReel(true); else if (sec !== 'final') comp.setSection(sec);
+      pi++;
+    }
     if (t >= finaleAt && comp.finaleBar < 0) { comp.startFinale(); }
     const before = s._getNext(); s._schedule(); if (s._getNext() === before) break;
   }
