@@ -1,0 +1,9 @@
+{
+  "framework": null,
+  "installCommand": "cd chikorant && npm install",
+  "buildCommand": "cd chikorant && npm run build",
+  "outputDirectory": "chikorant/dist",
+  "headers": [
+    { "source": "/assets/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
+  ]
+}
