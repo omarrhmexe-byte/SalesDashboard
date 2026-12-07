@@ -345,6 +345,7 @@ button { font: inherit; color: inherit; }
 .rotIco { width: 76px; height: 76px; animation: rot 2s ease-in-out infinite; } .rotIco svg { width: 100%; height: 100%; fill: none; stroke: var(--cream); stroke-width: 2.4; stroke-linejoin: round; } .rotIco svg .scr2 { fill: var(--red); stroke: none; }
 @keyframes rot { 0%, 20% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
 @media (orientation: portrait) and (pointer: coarse) { html #rotate[hidden] { display: flex !important; } }
+body:has(.film) #rotate, body.film-open #rotate { display: none !important; } /* the film plays in portrait too */
 
 /* ── RESPONSIVE ────────────────────────────────── */
 @media (max-height: 760px) and (min-width: 901px) {

@@ -12,14 +12,17 @@
 // Missing photos become coloured cards; a missing video falls back to a still of the same night.
 const P = (f) => `p/${f}.jpg`;
 
-// Before the drop: one cut per beat, "the crew" sticker over all of it.
+// Before the drop: one cut per beat (the song's 4 s intro = 4 cuts), "the crew" sticker over all of it.
 const PRE = [
-  P('06-crew/leaf-wall-crowns-2'), P('06-crew/bows-selfie'), P('06-crew/berry-and-maria-car'),
-  P('07-nights/beer-poster-booth'), P('05-tandon/sofa-film-peace'), P('06-crew/leaf-wall-crowns-1'),
+  P('06-crew/leaf-wall-crowns-2'), P('06-crew/bows-selfie'), P('06-crew/berry-and-maria-car'), P('07-nights/beer-poster-booth'),
+  P('05-tandon/sofa-film-peace'), // only reached by the procedural score's longer (5-beat) intro; the song's intro is exactly 4 cuts
 ];
-// After the drop: n = length in half-beats (24 = three bars). fx: flash | whip.
+// After the drop: n = length in half-beats. fx: flash | whip. 32 half-beats = 8 bars of the reel song, in four 8-half-beat
+// phrases (music/reel-dorothea.json phraseBoundaries): longer holds and the videos open phrases (half-beats 8, 16, 24),
+// fast single cuts carry the rest. The procedural score's groove loops, so 32 half-beats is simply 4 bars there.
 const POST = [
-  { n: 2, src: P('04-garba/navratri-selfie-faces'), fx: 'flash' },
+  // phrase 1 (0-8): garba, the cat, the summit
+  { n: 1, src: P('04-garba/navratri-selfie-faces'), fx: 'flash' },
   { n: 1, src: P('04-garba/navratri-five') },
   { n: 1, src: P('04-garba/navratri-big-group') },
   { n: 1, src: P('03-cat-rescue/kitchen-counter-1'), fx: 'whip' },
@@ -27,25 +30,32 @@ const POST = [
   { n: 1, src: P('03-cat-rescue/kitchen-counter-wide') },
   { n: 1, src: P('02-office-gcc/white-waistcoat-portrait'), fx: 'flash' },
   { n: 1, src: P('02-office-gcc/tech-summit-sculpture') },
+  // phrase 2 (8-16): the first night clip, then the office and the back seat
+  { n: 4, video: 0, fx: 'whip' },
   { n: 2, src: P('01-early/conference-table-laugh'), pos: '30% 50%' },
   { n: 2, split: [P('06-crew/car-selfie-1'), P('06-crew/car-selfie-3'), P('06-crew/car-selfie-2')], fx: 'whip' },
-  { n: 4, video: 0, fx: 'whip' },
+  // phrase 3 (16-24): the second clip, then the last fast run of nights
+  { n: 4, video: 1, fx: 'whip' },
   { n: 1, src: P('07-nights/bandana-bar-selfie'), fx: 'flash' },
   { n: 1, src: P('07-nights/bottle-face') },
-  { n: 2, split: [P('07-nights/booth-group-hug'), P('07-nights/night-stairs-group')] },
-  { n: 3, video: 1, fx: 'whip' },
+  { n: 1, src: P('07-nights/tongue-selfie-wavy-wall') },
+  { n: 1, src: P('02-office-gcc/hpe-mirror-tongues') },
+  // phrase 4 (24-32): slow down into her, hold the last one to the end of the song
+  { n: 2, split: [P('07-nights/booth-group-hug'), P('07-nights/night-stairs-group')], fx: 'flash' },
+  { n: 2, src: P('08-maria-solo/curls-selfie') },
+  { n: 4, src: P('08-maria-solo/leaf-crown-laugh') },
 ];
 // Stickers: [from, to) in half-beats after the drop (from < 0 = before the drop). x/y in % of the frame.
 const STICKERS = [
-  { from: -99, to: 0, text: 'the crew', style: 'tag', x: 8, y: 66, rot: -5 },
-  { from: 0, to: 4, text: 'garba MVP', style: 'burst', x: 52, y: 12, rot: 8 },
-  { from: 4, to: 7, text: 'barefoot cat rescue', style: 'tape', x: 8, y: 70, rot: -3 },
-  { from: 7, to: 9, text: '★ WOW Champ ★', style: 'tag', x: 10, y: 14, rot: 4, alt: true },
-  { from: 9, to: 11, text: 'too much (approved)', style: 'tape', x: 10, y: 72, rot: 3, stamp: true },
-  { from: 11, to: 13, text: 'back seat besties', style: 'outline', x: 8, y: 46, rot: -4 },
-  { from: 13, to: 17, text: '{video0}', style: 'tape', x: 12, y: 76, rot: -2 },
-  { from: 17, to: 19, text: 'one more song', style: 'tag', x: 30, y: 16, rot: -6 },
-  { from: 21, to: 99, text: 'see you in|Abu Dhabi', style: 'big', x: 6, y: 64, rot: -3 },
+  { from: -99, to: 0, text: 'the crew', style: 'tag', x: 8, y: 74, rot: -5 },
+  { from: 0, to: 3, text: 'garba MVP', style: 'burst', x: 62, y: 4, rot: 8 },
+  { from: 3, to: 6, text: 'barefoot cat rescue', style: 'tape', x: 8, y: 70, rot: -3 },
+  { from: 6, to: 8, text: '★ WOW Champ ★', style: 'tag', x: 10, y: 14, rot: 4, alt: true },
+  { from: 8, to: 12, text: '{video0}', style: 'tape', x: 12, y: 76, rot: -2 },
+  { from: 12, to: 14, text: 'too much (approved)', style: 'tape', x: 10, y: 72, rot: 3, stamp: true },
+  { from: 14, to: 16, text: 'back seat besties', style: 'outline', x: 8, y: 32, rot: -4 },
+  { from: 20, to: 22, text: 'one more song', style: 'tag', x: 30, y: 16, rot: -6 },
+  { from: 24, to: 99, text: 'see you in|Abu Dhabi', style: 'big', x: 6, y: 8, rot: -3 },
 ];
 const VIDEO_FALLBACK = [P('05-tandon/red-dress-mirror'), P('02-office-gcc/hpe-mirror-wide')];
 const PALS = [['#8a1d2a', '#3a0f1a'], ['#a8741c', '#5a3a10'], ['#1f6a66', '#0f2f35'], ['#c8643b', '#5a2214']];
@@ -81,7 +91,7 @@ export function createReel({ videos = [] } = {}) {
         const vid = document.createElement('video');
         vid.muted = true; vid.playsInline = true; vid.preload = 'auto'; vid.loop = false; vid.setAttribute('data-manual', '');
         vid.setAttribute('muted', ''); vid.setAttribute('playsinline', '');
-        if (/clip-1\.mp4$/.test(v.src)) d.classList.add('rot'); // this clip was filmed sideways
+        if (v.rotate) { d.classList.add('rot'); d.style.setProperty('--vrot', `${+v.rotate}deg`); } // filmed sideways: SLIDESHOW slide `rotate`
         vid.onerror = () => { d.classList.remove('rot'); vid.remove(); d.appendChild(img(fb)); d.video = null; };
         vid.src = v.src; d.appendChild(vid); d.video = vid;
       } else d.appendChild(img(fb));
@@ -104,13 +114,12 @@ export function createReel({ videos = [] } = {}) {
     return { ...s, el: d, on: false };
   });
 
-  // layout: a 9:16 frame, as tall as the screen allows; text scales with it (--u = 1% of its height)
+  // layout: a 9:16 frame, as tall as the screen allows; text scales with it (--u = 1% of its 9:16-equivalent height, so a taller phone frame never overflows sideways)
   function layout() {
     const W = innerWidth, H = innerHeight;
-    let fh = Math.min(H * 0.94, W * 0.94 * 16 / 9);
-    if (W < H) fh = Math.min(H, W * 16 / 9); // a portrait phone: fill the screen
-    const fw = fh * 9 / 16;
-    el.style.setProperty('--fw', `${fw.toFixed(1)}px`); el.style.setProperty('--fh', `${fh.toFixed(1)}px`); el.style.setProperty('--u', `${(fh / 100).toFixed(2)}px`);
+    let fh = Math.min(H * 0.94, W * 0.94 * 16 / 9), fw = fh * 9 / 16;
+    if (W < H) { fh = H; fw = W; } // a portrait phone: the frame IS the screen (media is object-fit: cover)
+    el.style.setProperty('--fw', `${fw.toFixed(1)}px`); el.style.setProperty('--fh', `${fh.toFixed(1)}px`); el.style.setProperty('--u', `${(Math.min(fh, fw * 16 / 9) / 100).toFixed(2)}px`);
   }
   layout(); addEventListener('resize', layout);
 

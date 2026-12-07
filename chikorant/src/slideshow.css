@@ -201,7 +201,7 @@
 .rl-shot.on { visibility: visible; z-index: 2; }
 .rl-shot.leaving { visibility: visible; z-index: 3; }
 .rl-shot img, .rl-shot video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 34%; display: block; filter: saturate(1.12) contrast(1.04); }
-.rl-shot.rot video { inset: auto; left: 50%; top: 50%; width: var(--fh); height: var(--fw); transform: translate(-50%, -50%) rotate(-90deg) scale(1.3); } /* past the clip's own rounded mask */
+.rl-shot.rot video { inset: auto; left: 50%; top: 50%; width: var(--fh); height: var(--fw); object-position: 50% 42%; transform: translate(-50%, -50%) rotate(var(--vrot, -90deg)) scale(1.3); } /* past the clip's own rounded mask */
 .rl-shot.missing::after, .rl-cell.missing::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, rgba(255,255,255,.05) 0 10px, transparent 10px 22px); }
 .rl-shot.split { display: flex; flex-direction: column; gap: calc(var(--u) * .55); background: #F3EEE6; }
 .rl-cell { position: relative; flex: 1; overflow: hidden; background: linear-gradient(160deg, #c8643b, #5a2214); }
@@ -223,7 +223,7 @@
 .st-burst span { max-width: 64%; }
 .st-outline { font: 400 calc(var(--u) * 6.6)/.95 Anton, Impact, sans-serif; text-transform: uppercase; color: transparent; -webkit-text-stroke: calc(var(--u) * .32) #F3EEE6; text-shadow: calc(var(--u) * .7) calc(var(--u) * .7) 0 #FF4655; }
 .st-big { width: 86%; white-space: normal; font: 400 calc(var(--u) * 8.2)/.9 Anton, Impact, sans-serif; text-transform: uppercase; color: #FFC978; text-shadow: calc(var(--u) * .55) calc(var(--u) * .55) 0 #8a1d2a, 0 0 calc(var(--u) * 4) rgba(0,0,0,.55); }
-.rl-top { position: absolute; z-index: 7; top: calc(var(--u) * 2.4); left: calc(var(--u) * 2.4); right: calc(var(--u) * 2.4); display: flex; align-items: center; gap: calc(var(--u) * 1.3); font: 700 max(8px, calc(var(--u) * 1.45)) Inter, sans-serif; letter-spacing: .32em; color: rgba(243,238,230,.88); text-shadow: 0 1px 4px rgba(0,0,0,.6); }
+.rl-top { position: absolute; z-index: 7; top: calc(var(--u) * 2.4 + env(safe-area-inset-top, 0px)); left: calc(var(--u) * 2.4); right: calc(var(--u) * 2.4); display: flex; align-items: center; gap: calc(var(--u) * 1.3); font: 700 max(8px, calc(var(--u) * 1.45)) Inter, sans-serif; letter-spacing: .32em; color: rgba(243,238,230,.88); text-shadow: 0 1px 4px rgba(0,0,0,.6); }
 .rl-dot { flex: none; width: calc(var(--u) * 1.3); height: calc(var(--u) * 1.3); border-radius: 50%; background: #FF4655; transform: scale(calc(.75 + var(--pulse) * .55)); box-shadow: 0 0 calc(var(--u) * 2) rgba(255,70,85,.8); }
 .rl-prog { flex: 1; height: max(2px, calc(var(--u) * .35)); background: rgba(243,238,230,.25); border-radius: 9px; overflow: hidden; }
 .rl-prog i { display: block; height: 100%; background: #F3EEE6; transform-origin: left center; transform: scaleX(0); }
@@ -260,3 +260,91 @@
   .fs-grain, .fs-bokeh i, .fs-cardbg { animation: none !important; }
   .rl-stk.on { animation: rlPop .3s ease both; }
 }
+
+/* ── motion slide (config.js: slide.motion; markup + timeline in motion.js) ──────────────────────────────
+   Palette stays inside the film's warm grade: ink-brown ground, cream type, one gold, one ember. */
+.fs-motion { --ink: #F6EEDF; --mgold: #E9B866; --ember: #E0703A; --T: min(15vw, 22vh); --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace; background: #120a07; }
+.mo-plate { position: absolute; inset: -6%; z-index: 0; overflow: hidden; transform-origin: 50% 50%; }
+.mo-plate img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(30px) brightness(.42) saturate(1.15) sepia(.18); opacity: 0; }
+.mo-shade { position: absolute; inset: 0; z-index: 5; pointer-events: none; background: linear-gradient(90deg, rgba(14,7,4,.5), transparent 46%), linear-gradient(0deg, rgba(14,7,4,.6), transparent 34%); }
+.mo-d .mo-shade { background: linear-gradient(90deg, rgba(14,7,4,.45), transparent 50%), linear-gradient(0deg, rgba(14,7,4,.5), transparent 30%); }
+.mo-defs { position: absolute; width: 0; height: 0; }
+
+/* the photo frame: always 3:4 (the shots are cover-cropped into it); cut-outs live in the same frame */
+.mo-box { position: absolute; aspect-ratio: .75; container-type: size; top: 3.5%; bottom: 3.5%; right: max(5vw, 20px); z-index: 2; }
+.mo-shot { overflow: hidden; box-shadow: 0 2.4vh 6vh rgba(0,0,0,.55); visibility: hidden; }
+.mo-shot::after { content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none; background: linear-gradient(180deg, rgba(18,9,5,.55), transparent 32%), linear-gradient(0deg, rgba(18,9,5,.5), transparent 28%), linear-gradient(120deg, rgba(255,170,90,.18), transparent 60%); mix-blend-mode: normal; }
+.mo-cam { position: absolute; inset: 0; transform-origin: 50% 40%; will-change: transform; }
+.mo-cam img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; filter: sepia(.14) saturate(1.06) contrast(1.03); }
+.mo-ink { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; overflow: visible; }
+.mo-stroke { stroke: var(--ink); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 100; stroke-dashoffset: 100; opacity: 0; filter: drop-shadow(0 1px 2px rgba(0,0,0,.55)); }
+.mo-lb { position: absolute; z-index: 5; font: 500 3.1cqw/1.1 var(--mono); letter-spacing: .04em; color: var(--ink); white-space: nowrap; background: rgba(18,9,5,.58); padding: .18em .5em .22em; border-radius: 2px; rotate: var(--rot, 0deg); transform-origin: 0 50%;
+  clip-path: inset(-.2em calc((1 - var(--p, 0)) * 100%) -.2em -.2em); opacity: min(1, calc(var(--p, 0) * 4)); }
+
+/* cut-outs: same frame as the photo they were cut from; the rim hides the hand-traced edge */
+.mo-cut { z-index: 3; visibility: hidden; will-change: transform; top: 3vh; bottom: auto; height: 78vh; right: max(6vw, 20px); }
+.mo-co { position: absolute; will-change: transform; filter: drop-shadow(0 0 1px rgba(255,236,205,.7)) drop-shadow(0 1.4vh 2.4vh rgba(0,0,0,.6)); }
+.mo-lite .mo-co { filter: drop-shadow(0 0 1px rgba(255,236,205,.6)) drop-shadow(0 .8vh 1.2vh rgba(0,0,0,.5)); }
+.mo-clip { position: absolute; inset: 0; overflow: hidden; -webkit-mask-image: linear-gradient(180deg, #000 86%, transparent); mask-image: linear-gradient(180deg, #000 86%, transparent); }
+.mo-clip img { position: absolute; display: block; max-width: none; filter: sepia(.12) saturate(1.06) contrast(1.04); }
+
+/* type: her words, one by one. q = quiet sans, s = serif italic, b/g/e = condensed display, S = display serif */
+.mo-type { position: absolute; z-index: 6; left: var(--gut); pointer-events: none; }
+.mo-type.front { bottom: 8vh; width: 88vw; height: 0; }
+.mo-type.top { top: 14vh; width: 46vw; height: 0; }
+.mo-g { position: absolute; left: 0; bottom: 0; --sc: 1; font-size: calc(var(--T) * var(--sc)); line-height: 1; }
+.mo-type.top .mo-g { bottom: auto; top: 0; }
+.mo-row { display: flex; flex-wrap: wrap; align-items: baseline; margin-bottom: .04em; }
+.mo-w { position: relative; display: inline-block; overflow: hidden; padding: .08em .3em .2em .05em; margin: -.08em 0 -.2em -.05em; }
+.k-b, .k-g, .k-e { padding-right: .14em; } .k-d { padding: 0; margin: 0 0 0 .1em; }
+.mo-wi { display: inline-block; font-style: inherit; transform: translate3d(0, calc((1 - var(--p, 0)) * 108% - var(--x, 0) * 80%), 0); opacity: calc(var(--p, 0) * (1 - var(--x, 0))); will-change: transform; text-shadow: 0 .02em .18em rgba(0,0,0,.5); }
+.k-q { font: 600 .27em/1.1 Inter, system-ui, sans-serif; letter-spacing: .01em; } .k-q .mo-wi { color: rgba(246,238,223,.78); }
+.k-s { font: italic 400 .4em/1.1 var(--serif); } .k-s .mo-wi { color: rgba(246,238,223,.92); }
+.k-S { font: italic 500 .72em/1 var(--serif); letter-spacing: -.01em; } .k-S .mo-wi { color: var(--mgold); }
+.k-b, .k-g, .k-e { font: 400 1em/.92 Anton, 'Bebas Neue', Impact, 'Arial Narrow', sans-serif; text-transform: uppercase; letter-spacing: -.012em; } .k-b .mo-wi, .k-g .mo-wi, .k-e .mo-wi { color: var(--ink); }
+.k-g .mo-wi { color: var(--mgold); } .k-e .mo-wi { color: var(--ember); }
+.k-g, .k-e { clip-path: inset(-.1em calc((1 - var(--pw, 0)) * 100%) -.1em -.1em); } /* mask-wipe for the emphasis colours */
+.mo-ul { position: absolute; left: 0; right: 0; bottom: .02em; width: 100%; height: .17em; overflow: visible; }
+.mo-ul .mo-stroke { stroke: var(--mgold); stroke-width: 4.5; filter: none; }
+.mo-ul.zig .mo-stroke { stroke: var(--ember); }
+.k-d { width: 1.15em; height: .78em; overflow: visible; align-self: center; }
+.k-d svg { width: 100%; height: 100%; overflow: visible; }
+.k-d .mo-stroke { stroke: var(--ember); stroke-width: 3.4; filter: none; }
+
+/* the credit that closes the film: rule, name, her slide's own caption */
+.mo-credit { position: absolute; left: 0; bottom: 0; --p: 0; opacity: var(--p); }
+.mo-rule { width: calc(var(--p) * 38vmin); height: 1px; background: var(--mgold); margin-bottom: 1.6vh; }
+.mo-name { font: italic 400 min(18vw, 24vh)/.86 var(--serif); letter-spacing: -.02em; color: var(--ink); transform: translateY(calc((1 - var(--p)) * 14px)); text-shadow: 0 .03em .3em rgba(0,0,0,.45); }
+.mo-sub { margin-top: 1.4vh; font: 500 min(2.4vw, 3.6vh)/1.25 var(--serif); font-style: italic; color: rgba(246,238,223,.8); max-width: 40vw; }
+
+/* the keyboard */
+.mo-kb { position: absolute; z-index: 4; left: 50%; bottom: 4vh; width: min(82vw, 160vh); margin-left: calc(min(82vw, 160vh) / -2); aspect-ratio: 700 / 204; visibility: hidden; opacity: 0; will-change: transform; }
+.mo-kb svg { width: 100%; height: 100%; overflow: visible; }
+.kw { fill: rgba(246,238,223,.12); } .kb { fill: rgba(16,8,5,.82); }
+.kl { fill: var(--mgold); opacity: 0; } .mo-key[data-who="m"] .kl { fill: var(--ember); }
+.mo-key { transition: transform .08s ease-out; }
+.kb-draw { opacity: 1; stroke: var(--ink); stroke-width: 2.6; filter: none; }
+.mo-mk circle { fill: none; stroke: var(--mgold); stroke-width: 3; } .mo-mk[data-who="m"] circle { stroke: var(--ember); }
+.mo-mk text { font: 500 17px var(--mono); fill: var(--ink); letter-spacing: .04em; }
+.kb-lab { font: 500 17px var(--mono); fill: var(--ink); letter-spacing: .05em; opacity: .85; }
+
+/* route, kicker */
+.mo-route { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 6; pointer-events: none; opacity: 0; }
+.mo-route .mo-stroke { opacity: 1; stroke: var(--ink); filter: none; stroke-dasharray: 100; } .mo-dot { fill: var(--mgold); opacity: 0; } .mo-dot.b { fill: var(--ember); }
+.mo-rl { font-family: var(--mono); fill: var(--ink); letter-spacing: .06em; opacity: 0; text-shadow: 0 1px 6px #000; paint-order: stroke; stroke: rgba(14,7,4,.7); stroke-width: 3px; }
+.mo-head { z-index: 8; left: var(--gut); top: 3.4vh; transform: none; max-width: 70vw; }
+.fs-motion .fs-text > * { transition-delay: .3s !important; }
+
+@media (max-height: 500px) { .mo-head { top: 2.4vh; } .mo-type.top { top: 12vh; } .mo-sub { display: none; } }
+@media (max-aspect-ratio: 1/1) {
+  .fs-motion { --T: min(17vw, 9.5vh); }
+  .mo-box { top: 0; bottom: auto; right: auto; left: 50%; translate: -50% 0; width: min(100vw, 66vh * .75); height: auto; }
+  .mo-shot { box-shadow: none; }
+  .mo-cut { height: auto; top: 0; right: auto; }
+  .mo-type.front, .mo-type.top { bottom: 5vh; top: auto; width: 88vw; }
+  .mo-type.top .mo-g { top: auto; bottom: 0; }
+  .mo-kb { bottom: auto; top: calc(min(133.33vw, 66vh) - 9vw); width: 92vw; margin-left: -46vw; }
+  .mo-name { font-size: 22vw; } .mo-sub { max-width: 80vw; font-size: 4.2vw; }
+  .mo-head { top: 2.6vh; max-width: 90vw; } .mo-head .fs-kicker { letter-spacing: 2.6px; }
+}
+@media (prefers-reduced-motion: reduce) { .mo-wi { transition: none; } }

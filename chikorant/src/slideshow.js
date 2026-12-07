@@ -17,6 +17,8 @@ import { getVolume, duck } from './audio.js';
 import { createScore } from './music.js';
 import { createWormhole, prepareAtlas, WORMHOLE_SECONDS } from './wormhole.js';
 import { createReel } from './reel.js';
+import { motionMarkup, mountMotion } from './motion.js';
+const VOICE_LEAD = 0.9; // the voice excerpt starts this long after its slide (playVoice)
 
 const PHONE = typeof navigator !== 'undefined' && (matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)));
 
@@ -86,7 +88,7 @@ export function buildSlides() {
   cfg.forEach((s, i) => {
     const f = friendOf(s);
     const fl = FLAVOUR.find((x) => x.re.test(text(s))) || {};
-    const o = { src: s.video || s.src, video: !!s.video, title: s.title || '', caption: s.caption || '', tone: fl.tone || 'warm', kicker: fl.kicker || '' };
+    const o = { src: s.video || s.src, video: !!s.video, rotate: s.rotate, motion: s.motion || null, title: s.title || '', caption: s.caption || '', tone: fl.tone || 'warm', kicker: fl.kicker || '' };
     const last = i === cfg.length - 1;
     if (f && !used.has(f)) {
       used.add(f); seenFriend = true;
@@ -129,7 +131,7 @@ export function buildSlides() {
     } else {
       at = slides.findIndex((s) => s.section === 'depart' || s.kind === 'final'); if (at < 0) at = slides.length;
     }
-    const videos = absorbed.filter((s) => s.video).map((s) => ({ src: s.src, label: (s.title || s.caption || '').replace(/\.$/, '').toLowerCase() }));
+    const videos = absorbed.filter((s) => s.video).map((s) => ({ src: s.src, rotate: s.rotate, label: (s.title || s.caption || '').replace(/\.$/, '').toLowerCase() }));
     slides.splice(at, 0, { kind: 'reel', section: 'reel', dur: DUR.reel, videos, title: '', caption: '' });
     for (let k = at + 1; k < slides.length && slides[k].section !== 'depart' && slides[k].kind !== 'final'; k++) if (slides[k].kind === 'photo') slides[k].section = 'depart';
   }
@@ -172,6 +174,19 @@ async function prepExcerpt(ctx, n) {
   let best = start + 6, bv = Infinity;
   for (let t = start + 5; t <= start + 7; t += W) { const k = Math.floor(t / W); const v = (rms[k] ?? 1) + (rms[k + 1] ?? 1) + (rms[k + 2] ?? 1); if (v < bv) { bv = v; best = t + W * 1.5; } }
   return { buf, start, end: Math.min(buf.duration, best) };
+}
+
+// SLIDESHOW.reelMusic: the reel's own song, decoded up front. Resolves { buf, meta } or throws (callers treat that as "no song").
+async function loadReelSong(ctx, cfg) {
+  if (!cfg || !cfg.src || !cfg.meta) throw new Error('no reel music');
+  const [mr, ar] = await Promise.all([fetch(cfg.meta), fetch(cfg.src)]);
+  const html = (r) => !r.ok || /text\/html/i.test(r.headers.get('content-type') || '');
+  if (html(mr) || html(ar)) throw new Error('no reel music');
+  const meta = await mr.json();
+  const ab = await ar.arrayBuffer();
+  const buf = await new Promise((ok, bad) => { const p = ctx.decodeAudioData(ab, ok, bad); if (p && p.then) p.then(ok, bad); });
+  if (!(meta.dropAt > 0) || !(meta.cutBeat > 0) || !(buf.duration > meta.dropAt)) throw new Error('bad reel music meta');
+  return { buf, meta };
 }
 
 // SLIDESHOW.music if it really exists, else the procedural score. Same tiny interface either way.
@@ -278,6 +293,9 @@ function slideEl(s) {
     inner = `<div class="fs-flightbg"></div>${photo ? `<div class="fs-pic">${media(s, true)}</div>` : ''}${flightSVG()}<div class="fs-shade"></div>${textBlock(s)}`;
   } else if (s.kind === 'closing') {
     inner = `<div class="fs-close">${textBlock(s)}</div>`;
+  } else if (photo && s.motion && s.kind === 'friend' && Array.isArray(s.motion.shots) && s.motion.shots.length) {
+    cls += ` has-photo fs-motion${PHONE ? ' mo-lite' : ''}`;
+    inner = motionMarkup(s);
   } else if (photo) {
     cls += ` has-photo tone-${s.tone || 'warm'} ${wide ? 'wide' : 'split'}${s.video ? ' is-video' : ''}`;
     inner = `<div class="fs-bg">${media(s, false)}</div>
@@ -320,17 +338,19 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     <div class="fs-light"></div>
     <div class="fs-tap" hidden><div class="fs-kicker">One last thing</div><div class="fs-title">Sound on</div><p class="fs-cap">Tap anywhere to begin.</p></div>
     <button class="fs-skip" type="button" aria-label="Skip the film">SKIP <span>▸▸</span></button>`;
-  document.body.appendChild(film);
+  document.body.appendChild(film); document.body.classList.add('film-open'); // hides the rotate prompt (style.css)
   const stage = film.querySelector('.fs-stage');
   requestAnimationFrame(() => film.classList.add('in'));
 
   const ctx = getCtx();
-  let out = null, voiceOut = null, music = null, musicP = null;
+  let out = null, voiceOut = null, music = null, musicP = null, reelSong = null, song = null;
   if (ctx) {
     out = ctx.createGain(); out.gain.value = 1; out.connect(ctx.destination);
     voiceOut = ctx.createGain(); voiceOut.gain.value = Math.min(1, getVolume() * 1.25); voiceOut.connect(ctx.destination);
     musicP = makeMusic(ctx, out).then((m) => { music = m; return m; }).catch(() => null);
     // voice-note excerpts decode in the background while the opening plays
+    // the reel's song decodes now too, so the reel never waits on it (a failure just leaves the procedural reel)
+    if (SLIDESHOW && SLIDESHOW.reelMusic && slides.some((s) => s.kind === 'reel')) loadReelSong(ctx, SLIDESHOW.reelMusic).then((x) => { reelSong = x; }).catch(() => { reelSong = null; });
     slides.filter((s) => s.kind === 'friend' && s.note && s.note.audio).forEach((s) => { prepExcerpt(ctx, s.note).then((x) => { s.excerpt = x; }).catch(() => { s.excerpt = null; }); });
   }
   duck(true); // hush the game's own sound (fireworks, ambience) under the film
@@ -344,6 +364,18 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     const { src, g } = voiceSrc; voiceSrc = null;
     try { g.gain.cancelScheduledValues(ctx.currentTime); g.gain.setTargetAtTime(0, ctx.currentTime, fade / 3); src.stop(ctx.currentTime + fade + 0.05); } catch (e) { /* */ }
     if (music) music.duck(false);
+  }
+  // the reel's song: its own gain straight into `out` (so voice ducking never touches it); the score is hushed under it
+  const songLevel = () => Math.min(1, getVolume() * 1.25);
+  function stopSong(fade = 0.25, restore = true) {
+    if (!song) return;
+    const { src, g } = song, hushed = song.hushed; song = null;
+    try {
+      const now = ctx.currentTime;
+      g.gain.cancelScheduledValues(now); g.gain.setValueAtTime(g.gain.value, now); g.gain.setTargetAtTime(0, now, fade / 4);
+      src.stop(now + fade + 0.05);
+    } catch (e) { /* already ended */ }
+    if (hushed && restore && music && music.hush) music.hush(false, 1.2);
   }
   function playVoice(s, el) {
     const ex = s.excerpt; if (!ex || !ctx) return 0;
@@ -398,23 +430,53 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     const reel = s.reel || createReel({ videos: s.videos });
     s.reel = null;
     el.appendChild(reel.el);
-    // cut on the score's beat: the groove drops on a bar line; with an mp3 (or no audio), 0.45s cuts
-    let clk = null;
-    if (music && music.enterReel && ctx) {
+    // Cut on the reel song when it is decoded and the context is running: the procedural score is hushed (not entered), the song
+    // is scheduled at T0 on the audio clock, and the film clock's drop is T0-relative: the time until T0, plus the song's drop,
+    // plus the output latency (the sound leaves the speaker that much after the context time). Otherwise cut on the score's
+    // beat clock (the groove drops on a bar line); with an mp3 or no audio, a fixed beat.
+    let clk = null, withSong = false;
+    if (reelSong && ctx && ctx.state === 'running' && music && music.hush && music.kind === 'score') {
+      try {
+        const now = ctx.currentTime, T0 = now + 0.1, lat = ctx.outputLatency || ctx.baseLatency || 0;
+        const src = ctx.createBufferSource(); src.buffer = reelSong.buf;
+        const g = ctx.createGain(); g.gain.value = songLevel();
+        src.connect(g); g.connect(out);
+        src.onended = () => { try { src.disconnect(); g.disconnect(); } catch (e) { /* */ } };
+        src.start(T0);
+        music.hush(true, 0.4);
+        song = { src, g, hushed: true, T0, lat, meta: reelSong.meta };
+        const elapsed = Math.max(0, (performance.now() - slideStart) / 1000); // the slide clock started a moment before this ran
+        clk = { dropAt: (T0 - now) + elapsed + reelSong.meta.dropAt + lat, beat: reelSong.meta.cutBeat };
+        withSong = true;
+      } catch (e) { song = null; clk = null; }
+    }
+    if (!withSong && music && music.enterReel && ctx) {
       const c = music.enterReel();
       if (c) clk = { dropAt: c.drop - ctx.currentTime + (ctx.outputLatency || ctx.baseLatency || 0), beat: c.beat };
     }
-    if (!clk) clk = { dropAt: 1.8, beat: 0.9 };
+    if (!clk) {
+      const bpm = +(SLIDESHOW && SLIDESHOW.musicBpm), drop = +(SLIDESHOW && SLIDESHOW.musicReelDropAt);
+      clk = { dropAt: drop > 0 ? drop : 1.8, beat: bpm > 0 ? 60 / bpm : 0.9 };
+    }
     reel.start(clk);
     s.len = reel.duration;
     // hand the next bar back to the piano just before the reel's last cut ends (a bar line)
     const nextSection = (slides[i + 1] && slides[i + 1].section) || 'depart';
-    if (music) later(() => { if (idx === i) music.setSection(nextSection); }, Math.max(0, (s.len - 0.65) * 1000));
+    // Timing window (music.js): the score queues the next bar once it is < 0.45s away, and setSection()
+    // cuts the still-sounding groove bar if > 0.8s remain. So fire ~0.62s before the bar line, in audible
+    // time (the reel clock runs `lat` behind the audio context). A wider margin would clip the last bar.
+    const lat = (ctx && (ctx.outputLatency || ctx.baseLatency)) || 0;
+    if (withSong) {
+      // the song carries its own 0.5 s fade-out: bring the piano back under that tail, gently, 0.8 s before the reel ends
+      const mine = song;
+      later(() => { if (idx === i && song === mine) { music.setSection(nextSection); music.hush(false, 1.4); song.hushed = false; } }, Math.max(0, (s.len - 0.8) * 1000));
+    } else if (music) later(() => { if (idx === i) music.setSection(nextSection); }, Math.max(0, (s.len - 0.62 - lat) * 1000));
     return { kind: 'reel', inner: reel, update: (t) => reel.update(t), dispose: () => reel.dispose() };
   }
 
   function show(i) {
     stopVoice();
+    stopSong();
     const prev = cur;
     if (prev) { prev.classList.remove('on'); prev.classList.add('off'); retire(prev); later(() => prev.remove(), 2200); }
     idx = i; const s = slides[i];
@@ -428,13 +490,23 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
       const seg = s.kind === 'wormhole' ? mountWormhole(s, cur) : mountReel(s, cur, i);
       if (seg) { seg.t0 = slideStart; cur._seg = seg; segs.add(seg); seg.update(0); }
     }
+    if (cur.classList.contains('fs-motion')) {
+      let clk = null; // the score's beat grid, in slide seconds, so cuts can land on a beat
+      try {
+        const c = music && music.clock && music.clock();
+        if (c && c.beat > 0) { const lat = (ctx && (ctx.outputLatency || ctx.baseLatency)) || 0, off = (((c.now - lat - c.origin) % c.beat) + c.beat) % c.beat; clk = { beat: c.beat, g0: (c.beat - off) % c.beat }; }
+      } catch (e) { /* no beat clock: cuts stay on the words */ }
+      const seg = mountMotion(cur, s, { phone: PHONE, clk });
+      seg.t0 = slideStart; cur._seg = seg; segs.add(seg); seg.update(0);
+      s.len = Math.max(s.len, VOICE_LEAD + seg.end); // without the voice excerpt the captions still get their full run
+    }
     // Ken Burns on the photo (and its blurred backdrop)
     const kb = KB[i % KB.length];
     cur.querySelectorAll('video:not([data-manual])').forEach((v) => { v.muted = true; const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); });
     cur.querySelectorAll('.fs-pic img, .fs-bg img, .fs-pic video, .fs-bg video').forEach((im) => {
       try { im.animate([{ transform: kb[0] }, { transform: kb[1] }], { duration: (s.dur + 2.5) * 1000, easing: 'linear', fill: 'both' }); } catch (e) { /* */ }
     });
-    if (s.kind === 'friend') { const extra = playVoice(s, cur); if (extra) s.len = Math.max(s.dur, extra); }
+    if (s.kind === 'friend') { const extra = playVoice(s, cur); if (extra) s.len = Math.max(s.dur, extra, cur._seg && cur._seg.kind === 'motion' ? VOICE_LEAD + cur._seg.end : 0); }
     if (s.kind === 'flight') animateFlight(cur, s.len);
     if (s.kind === 'final' && music) music.finale();
     if (s.kind === 'closing') {
@@ -474,6 +546,7 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     if (hold) slideStart += now - lastNow; // paused (debug/testing): freeze the slide clock
     lastNow = now;
     if (music) music.setVolume(getVolume());
+    if (song) song.g.gain.setTargetAtTime(songLevel(), ctx.currentTime, 0.1);
     if (voiceOut) voiceOut.gain.value = Math.min(1, getVolume() * 1.25);
     const live = cur && cur._seg;
     if (live) live.update((now - slideStart) / 1000);
@@ -500,11 +573,12 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     segs.forEach((g) => { lastDisposed = { kind: g.kind, after: g.dispose() }; }); segs.clear();
     slides.forEach((s) => { if (s.atlas) s.atlas.dispose(); if (s.reel) { s.reel.dispose(); s.reel = null; } });
     stopVoice(0.2);
+    stopSong(0.15, false);
     if (music) music.stop(); else if (musicP) musicP.then((m) => m && m.stop());
     duck(false);
     film.classList.add('out');
     onDone();
-    setTimeout(() => film.remove(), 1300);
+    setTimeout(() => { film.remove(); if (!document.querySelector('.film')) document.body.classList.remove('film-open'); }, 1300);
   }
 
   function next() {

@@ -8,7 +8,7 @@
 // off-beat hats, a pumping bass, syncopated chord plucks and a piano hook over vi-IV-I-V. It drops
 // back to soft piano when the reel ends.
 //
-//   createScore(ctx, out)  -> { start, setSection, enterReel, clock, duck, finale, fadeOut, stop, setVolume }
+//   createScore(ctx, out)  -> { start, setSection, enterReel, clock, hush, duck, finale, fadeOut, stop, setVolume }
 //   renderOffline(seconds) -> AudioBuffer (used to test that the score is audible and never clips)
 //   TEMPO                  -> { bpm, beat, bar }  (the beat clock the film's reel cuts on)
 //
@@ -388,6 +388,7 @@ export function createScore(ctx, out, { volume = 0.8 } = {}) {
   const comp = ctx.createDynamicsCompressor();
   comp.threshold.value = -10; comp.knee.value = 6; comp.ratio.value = 8; comp.attack.value = 0.004; comp.release.value = 0.25;
   const duckG = ctx.createGain(); duckG.gain.value = 1;
+  const hushG = ctx.createGain(); hushG.gain.value = 1; // hush(): the score keeps running silently while something else (the reel song) plays
   const pianoBus = ctx.createGain(); pianoBus.gain.value = 0.9;
   const tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 6000; tone.Q.value = 0.3;
   const dry = ctx.createGain(); dry.gain.value = 0.85;
@@ -395,7 +396,7 @@ export function createScore(ctx, out, { volume = 0.8 } = {}) {
   const wet = ctx.createGain(); wet.gain.value = 0.42;
   const padBus = ctx.createGain(); padBus.gain.value = 1;
   pianoBus.connect(tone); tone.connect(dry); tone.connect(conv); padBus.connect(conv); padBus.connect(dry);
-  conv.connect(wet); dry.connect(duckG); wet.connect(duckG); duckG.connect(master); master.connect(comp); comp.connect(out);
+  conv.connect(wet); dry.connect(duckG); wet.connect(duckG); duckG.connect(hushG); hushG.connect(master); master.connect(comp); comp.connect(out);
   const reelBus = ctx.createGain(); reelBus.gain.value = 1;
   const reelSend = ctx.createGain(); reelSend.gain.value = 0.12;
   reelBus.connect(duckG); reelBus.connect(reelSend); reelSend.connect(conv);
@@ -464,6 +465,12 @@ export function createScore(ctx, out, { volume = 0.8 } = {}) {
     // the beat clock: origin = AudioContext time of beat 0; beats fall every `beat` seconds after it
     clock() { return { origin, beat: BEAT, bar: BAR, bpm: BPM, now: ctx.currentTime }; },
     setVolume(v) { if (v === vol) return; vol = v; if (running) master.gain.setTargetAtTime(v, ctx.currentTime, 0.1); },
+    // hush(true, sec): fade the whole score out (it keeps scheduling bars, unheard); hush(false, sec): fade it back in
+    hush(on, sec = 0.4) {
+      const now = ctx.currentTime, g = hushG.gain;
+      g.cancelScheduledValues(now); g.setValueAtTime(g.value, now);
+      if (on) g.setTargetAtTime(0, now, Math.max(0.02, sec / 4)); else g.linearRampToValueAtTime(1, now + sec);
+    },
     duck(on) { duckG.gain.setTargetAtTime(on ? 0.28 : 1, ctx.currentTime, on ? 0.25 : 0.8); },
     finale() {
       // let whatever is ringing decay gently; drop bars that have not started yet; begin the cadence now
