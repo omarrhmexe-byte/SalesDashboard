@@ -166,7 +166,7 @@ export function showEnding(onAgain, onReplay) {
   notes.innerHTML = got.map((n, i) => `<button data-i="${i}"><img src="${n.photo}" alt="">${n.from.toUpperCase()} ▶</button>`).join('');
   // notes still locked behind the other map(s): say where they are waiting
   const waiting = MAPS.map((m) => ({ m, n: VOICE_NOTES.filter((v) => v.map === m.id && !got.includes(v)).length })).filter((x) => x.n);
-  $('notesMore').textContent = waiting.map(({ m, n }) => `${n} more voice note${n === 1 ? ' is' : 's are'} waiting on ${m.name}.`).join(' ');
+  $('notesMore').textContent = waiting.map(({ m, n }) => `${n} more voice note${n === 1 ? ' is' : 's are'} waiting on ${m.name}.`).join(' ') + ' Unlock them all for the final cut.';
   $('notesMore').hidden = !waiting.length;
   $('notesLbl').hidden = !got.length; notes.style.display = got.length ? '' : 'none';
   notes.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {

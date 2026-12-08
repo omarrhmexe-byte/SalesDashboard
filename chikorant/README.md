@@ -23,7 +23,9 @@ npm run preview   # serve dist/ locally
 
 Notes are split per map: she picks one map per match and plays both to hear everything. In a match on a map, the first combat round with that `map` in `ROUNDS` unlocks the first note with that `map`, the second round the second note, and so on. Today ZYOIN HQ gives Berry (The Beige Office) and Tandon (Summit Season); GARBA NIGHT gives Omar (Garba Night) and Patil (Dandiya Rush). Both matches end with the final "Plant the Cake" round. A map with more notes than rounds gets bonus rounds automatically before the final round; a round with no note shows its "another voice note is on its way" placeholder. To add a round, add an entry with `map`, `title` and `bots` to `ROUNDS`.
 
-Unlocked notes are remembered across matches in `localStorage` (`chikorant.unlocked`). The ending screen replays only the unlocked ones and says which map the rest are waiting on; `unlockedNotes()` in `src/config.js` returns them in `VOICE_NOTES` order.
+Unlocked notes are remembered across matches in `localStorage` (`chikorant.unlocked`). The ending screen replays only the unlocked ones and says which map the rest are waiting on (and that unlocking them all earns the final cut); `unlockedNotes()` in `src/config.js` returns them in `VOICE_NOTES` order.
+
+**The post-game film** (`src/slideshow.js`: the song "dorothea", the photo reel and a friend slide per voice note) does not play after every match. Matches before the last voice note unlocks go straight to the ending screen. The match that unlocks the last note plays the full film automatically, then the ending screen. Every later match skips it and the ending screen offers "REPLAY THE FILM" instead. "Seen" is remembered in `localStorage` (`chikorant.filmSeen`). For testing, add `?film` to the URL to force the film after the next match (`?debug` still exposes `window.G`).
 
 Round titles, bot names and the ending text are also in `src/config.js`.
 

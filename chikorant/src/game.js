@@ -8,7 +8,7 @@ import { ViewModel, damp2, FIRE_RATE, RECOIL_MAX, recoilKick, recoilSway, weapon
 import { Post } from './post.js';
 import { Input } from './input.js';
 import { sfx, startAmbience, stopAmbience, setVolume, getVolume } from './audio.js';
-import { buildRoundList, unlockNote, PLAYER_NAME, FINAL_ROUND } from './config.js';
+import { buildRoundList, unlockNote, unlockedNotes, VOICE_NOTES, filmSeen, markFilmSeen, PLAYER_NAME, FINAL_ROUND } from './config.js';
 import * as UI from './ui.js';
 import { setAniso, textSprite } from './textures.js';
 import { outlineMaterial, addOutlines } from './builder.js';
@@ -932,17 +932,24 @@ export class Game {
     UI.show('card', false); UI.show('pause', false); UI.stopNote();
     UI.show('hud', false); UI.show('touch', false); UI.hideBanner();
     const again = () => this.playAgain(); // resets the match and returns to map select
-    // the post-game film plays first; the GG screen comes after it (and can replay it)
-    const toEnding = () => UI.showEnding(again, () => { UI.show('ending', false); film(); });
+    // The film plays only after the match that unlocks the LAST voice note (or when forced with ?film);
+    // every other match goes straight to the ending screen. Later matches can replay it from there.
+    const all = unlockedNotes().length === VOICE_NOTES.length;
+    const forced = new URLSearchParams(location.search).has('film') && !this.filmForcedUsed;
+    const auto = (all && !filmSeen()) || forced;
+    if (forced) this.filmForcedUsed = true; // ?film forces one film, after the next match
+    const canReplay = auto || (all && filmSeen());
+    const toEnding = () => UI.showEnding(again, canReplay ? () => { UI.show('ending', false); film(); } : null);
     const film = () => import('./slideshow.js').then(({ playSlideshow }) => {
       if (this.state !== 'end') return;
+      markFilmSeen();
       this.fwT = 1e9; // let the last fireworks burn out as the film fades in
       this.film = playSlideshow({
         onOpaque: () => { this.render = () => {}; }, // the 3D scene is fully covered: stop drawing it
         onDone: () => { delete this.render; this.fwT = 0; this.film = null; if (this.state === 'end') toEnding(); },
       });
     }).catch(() => { document.querySelectorAll('.film').forEach((e) => e.remove()); if (this.state === 'end') toEnding(); }); // never lose the GG screen
-    film();
+    if (auto) film(); else toEnding();
   }
   endUpdate(dt) {
     // keep the celebration going behind the ending screen

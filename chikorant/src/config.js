@@ -12,6 +12,11 @@
 //  are generated automatically before the final "Plant the Cake" round. If a round has no
 //  note, its `pending` text shows. Unlocked notes persist across matches in localStorage
 //  ('chikorant.unlocked'); unlockedNotes() lists them for the ending screen and the film.
+//
+//  WHEN THE POST-GAME FILM PLAYS: only once, automatically, after the match in which the LAST voice
+//  note unlocks (every VOICE_NOTES entry unlocked). Matches before that go straight to the ending
+//  screen; matches after it offer "REPLAY THE FILM" instead. "Seen" is stored in 'chikorant.filmSeen'
+//  (filmSeen()/markFilmSeen() below). Add `?film` to the URL to force the film after the next match.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const VOICE_NOTES = [
@@ -107,6 +112,17 @@ export function unlockNote(note) {
   memUnlocked.add(k);
   try { localStorage.setItem(UNLOCK_KEY, JSON.stringify([...have, k])); } catch (e) { /* storage unavailable */ }
 }
+// Post-game film "seen" flag ('chikorant.filmSeen'), with an in-memory fallback if storage is blocked.
+const FILM_KEY = 'chikorant.filmSeen';
+let memFilmSeen = false;
+export function filmSeen() {
+  try { if (localStorage.getItem(FILM_KEY) === '1') return true; } catch (e) { /* storage unavailable */ }
+  return memFilmSeen;
+}
+export function markFilmSeen() {
+  memFilmSeen = true;
+  try { localStorage.setItem(FILM_KEY, '1'); } catch (e) { /* storage unavailable */ }
+}
 // The unlocked VOICE_NOTES entries, in VOICE_NOTES order.
 export function unlockedNotes() {
   const have = new Set(readUnlocked());
@@ -169,7 +185,7 @@ export const MAP_PHOTOS = {
   ],
 };
 
-// Post-game film (after the final round, before the GG screen). Story order.
+// Post-game film (plays once, after the match that unlocks the last voice note; see the note at the top). Story order.
 // Each slide: { src, title, caption } or { video, title, caption }.
 // `music`: optional mp3 you add yourself (public/music/ending.mp3); it is optional: when the file is
 //   absent, an original procedural piano score is generated and the reel cuts on its beat clock.
