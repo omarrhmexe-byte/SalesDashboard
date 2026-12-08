@@ -12,13 +12,31 @@
 // card, and the fast-cut vertical reel (src/reel.js) at the end of the crew / nights section, which
 // takes over the config's video slides and cuts on the score's beat clock.
 import './slideshow.css';
-import { SLIDESHOW, VOICE_NOTES, PORTRAIT, MONTAGE_PHOTOS } from './config.js';
+import { SLIDESHOW, VOICE_NOTES, unlockedNotes, PORTRAIT, MONTAGE_PHOTOS } from './config.js';
 import { getVolume, duck } from './audio.js';
 import { createScore } from './music.js';
 import { createWormhole, prepareAtlas, WORMHOLE_SECONDS } from './wormhole.js';
 import { createReel } from './reel.js';
 import { motionMarkup, mountMotion } from './motion.js';
 const VOICE_LEAD = 0.9; // the voice excerpt starts this long after its slide (playVoice)
+// The voice sits at 0.89 (-1 dB) on the film bus: the excerpts peak at about -0.4 dBFS and the ducked song adds up to ~0.07, so at full
+// gain their sum clipped. (A DynamicsCompressorNode limiter was rejected: it adds ~1.7 dB of automatic makeup gain to everything and
+// ~6 ms of lookahead delay, which would shift the reel's beat alignment; a fixed trim has neither. The song peaks at -7.6 dBFS, -5.6 with
+// the reel's 1.25x lift, so it never needs limiting at any volume setting.)
+const VOICE_TRIM = 0.89;
+// Where the reel's drop falls, in seconds into the reel, when the song is planned (plan() below); mountReel then accepts a chorus entry
+// anywhere in CHORUS_WINDOW seconds ahead, so the planning error (bar rounding, slide lengths) has >= 1 s of margin each way.
+const REEL_DROP_IN = 3.8, REEL_POST = 16, CHORUS_WINDOW = [1.5, 6];
+// A friend slide that gets the motion-graphics treatment (needs her photo loaded, and shots to show)
+const hasMotion = (s) => !!(s.src && s.img === 'ok' && s.motion && s.kind === 'friend' && Array.isArray(s.motion.shots) && s.motion.shots.length);
+// How long a slide runs: its own duration, stretched to its voice excerpt (lead + excerpt + tail) and to its motion piece. The ONE
+// definition: show() uses it for the real length, plan() for the song's start offset, so the reel's drop is planned on the true timeline.
+function slideLength(s) {
+  let len = s.dur;
+  if (s.kind === 'friend' && s.excerpt) len = Math.max(len, VOICE_LEAD + Math.max(1, s.excerpt.end - s.excerpt.start) + 1.7);
+  if (hasMotion(s)) len = Math.max(len, VOICE_LEAD + (s.motion.end || 15.6));
+  return len;
+}
 
 const PHONE = typeof navigator !== 'undefined' && (matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)));
 
@@ -69,8 +87,10 @@ const DUR = { opening: 5, slide: 4.3, video: 4.6, friend: 6.4, flight: 5.8, fina
 const LANDING = /leaf-crown-portrait/;
 
 export function buildSlides() {
-  const cfg = ((SLIDESHOW && SLIDESHOW.slides) || []).filter((s) => s && (s.src || s.video || s.title || s.caption));
-  const notes = VOICE_NOTES || [];
+  const notes = unlockedNotes() || []; // only the voice notes she has unlocked (read fresh from storage each time)
+  // a slide titled after a friend whose note is still locked is dropped entirely (Berry's motion slide included)
+  const locked = new Set((VOICE_NOTES || []).filter((n) => !notes.includes(n)).map((n) => norm(n.from)).filter(Boolean));
+  const cfg = ((SLIDESHOW && SLIDESHOW.slides) || []).filter((s) => s && (s.src || s.video || s.title || s.caption) && !locked.has(norm(s.title)));
   const friendOf = (s) => notes.find((n) => norm(n.from) && norm(n.from) === norm(s.title)) || null;
   const text = (s) => `${s.title || ''} ${s.caption || ''}`;
   const slides = [];
@@ -136,7 +156,7 @@ export function buildSlides() {
     for (let k = at + 1; k < slides.length && slides[k].section !== 'depart' && slides[k].kind !== 'final'; k++) if (slides[k].kind === 'photo') slides[k].section = 'depart';
   }
   // the closing card: the lights go down and one lamp stays on
-  slides.push({ kind: 'closing', section: 'final', dur: DUR.closing, title: '', caption: 'We’ll keep the light on.', sign: 'Love, everyone at Zyoin' });
+  slides.push({ kind: 'closing', section: 'final', dur: DUR.closing, title: '', caption: 'We’ll keep the light on.', sign: 'Love, from Debt Collectors' });
   slides.forEach((s, i) => { s.i = i; s.side = i % 2 ? 'right' : 'left'; });
   return slides;
 }
@@ -176,46 +196,77 @@ async function prepExcerpt(ctx, n) {
   return { buf, start, end: Math.min(buf.duration, best) };
 }
 
-// SLIDESHOW.reelMusic: the reel's own song, decoded up front. Resolves { buf, meta } or throws (callers treat that as "no song").
-async function loadReelSong(ctx, cfg) {
-  if (!cfg || !cfg.src || !cfg.meta) throw new Error('no reel music');
-  const [mr, ar] = await Promise.all([fetch(cfg.meta), fetch(cfg.src)]);
-  const html = (r) => !r.ok || /text\/html/i.test(r.headers.get('content-type') || '');
-  if (html(mr) || html(ar)) throw new Error('no reel music');
+// ── the film's song ─────────────────────────────────────────────────────────
+// SLIDESHOW.music (+ musicMeta): the mp3 and its beat grid / chorus times, fetched and decoded as soon as the film is created
+// (well before the "Sound on" tap). Resolves { buf, meta } or throws; the caller then falls back to the procedural score.
+async function loadSong(ctx, url, metaUrl) {
+  if (!url || !metaUrl) throw new Error('SLIDESHOW.music / musicMeta not set');
+  const [mr, ar] = await Promise.all([fetch(metaUrl), fetch(url)]);
+  const bad = (r) => !r.ok || /text\/html/i.test(r.headers.get('content-type') || ''); // a 404, or an SPA rewrite to index.html
+  if (bad(mr) || bad(ar)) throw new Error(`song files not served (meta ${mr.status}, mp3 ${ar.status})`);
   const meta = await mr.json();
   const ab = await ar.arrayBuffer();
-  const buf = await new Promise((ok, bad) => { const p = ctx.decodeAudioData(ab, ok, bad); if (p && p.then) p.then(ok, bad); });
-  if (!(meta.dropAt > 0) || !(meta.cutBeat > 0) || !(buf.duration > meta.dropAt)) throw new Error('bad reel music meta');
+  const buf = await new Promise((ok, no) => { const p = ctx.decodeAudioData(ab, ok, no); if (p && p.then) p.then(ok, no); });
+  if (!(meta.beat > 0) || !Array.isArray(meta.choruses) || !(buf.duration > 20)) throw new Error('bad song meta');
   return { buf, meta };
 }
 
-// SLIDESHOW.music if it really exists, else the procedural score. Same tiny interface either way.
-async function makeMusic(ctx, out) {
-  const url = SLIDESHOW && SLIDESHOW.music;
-  if (url) {
+// The song as the film's music: same small interface as the score (start / duck / fadeOut / stop / setVolume / clock ...).
+// Graph: src -> lift (duck + the reel's small boost) -> fade (closing / end of file) -> level (volume slider) -> out.
+// `plan` picks where in the song the film starts (see slideshow notes at the call site); the track is never cut off.
+function makeSong(ctx, out, { buf, meta }) {
+  const level = ctx.createGain(), fade = ctx.createGain(), lift = ctx.createGain();
+  const lv = (v) => Math.min(1, v * 1.25);
+  level.gain.value = lv(getVolume()); fade.gain.value = 0; lift.gain.value = 1;
+  lift.connect(fade); fade.connect(level); level.connect(out);
+  const phase = meta.downbeatPhase || 0, bar = meta.bar || meta.beat * 4;
+  let src = null, T0 = 0, off = 0, vol = getVolume(), stopped = false;
+  return {
+    kind: 'song', meta, buf,
+    // offset (s into the song) so that the reel's drop, `dropIn` s into the film, lands on a chorus entry, for a film of `len` s
+    plan(dropIn, len) {
+      let best = -1;
+      for (const c of meta.choruses) { const o = c - dropIn; if (o >= 0 && o + len + 1 <= buf.duration) best = o; } // the latest chorus that fits
+      if (best < 0) best = Math.max(0, Math.min(meta.choruses[0] - dropIn, buf.duration - len - 1));
+      return Math.max(0, phase + Math.round((best - phase) / bar) * bar); // start on a bar line
+    },
+    start(fadeIn = 2.4, offset = 0) {
+      if (stopped || src) return;
+      off = offset; T0 = ctx.currentTime + 0.06;
+      src = ctx.createBufferSource(); src.buffer = buf; src.connect(lift);
+      src.start(T0, off);
+      const now = ctx.currentTime, left = buf.duration - off;
+      fade.gain.setValueAtTime(0, now); fade.gain.linearRampToValueAtTime(1, T0 + fadeIn);
+      fade.gain.setValueAtTime(1, T0 + Math.max(fadeIn, left - 3)); fade.gain.linearRampToValueAtTime(0.0001, T0 + left - 0.1); // if the film outlasts the file
+    },
+    get offset() { return off; }, get T0() { return T0; },
+    pos() { return src ? off + ctx.currentTime - T0 : 0; }, // position the context has reached (what is audible is `lat` behind)
+    clock() { return src ? { now: ctx.currentTime, origin: T0 - off + phase, beat: meta.beat } : null; },
+    setSection() {}, finale() {},
+    setVolume(v) { if (v !== vol) { vol = v; level.gain.setTargetAtTime(lv(v), ctx.currentTime, 0.1); } },
+    // under a voice: about -16 dB, ~0.4 s each way
+    duck(on) { lift.gain.cancelScheduledValues(ctx.currentTime); lift.gain.setTargetAtTime(on ? 0.16 : 1, ctx.currentTime, 0.14); },
+    boost(on) { lift.gain.cancelScheduledValues(ctx.currentTime); lift.gain.setTargetAtTime(on ? 1.25 : 1, ctx.currentTime, 0.3); }, // the reel: a touch louder
+    fadeOut(sec = 3) { const g = fade.gain, now = ctx.currentTime; g.cancelScheduledValues(now); g.setValueAtTime(g.value, now); g.linearRampToValueAtTime(0.0001, now + sec); },
+    stop() {
+      stopped = true; const now = ctx.currentTime;
+      try { fade.gain.cancelScheduledValues(now); fade.gain.setValueAtTime(fade.gain.value, now); fade.gain.setTargetAtTime(0, now, 0.05); if (src) src.stop(now + 0.4); } catch (e) { /* */ }
+      setTimeout(() => { try { level.disconnect(); } catch (e) { /* */ } }, 800);
+    },
+  };
+}
+
+// The song if it loads and decodes, else the procedural score. Logs once which one and why.
+async function makeMusic(ctx, out, songP) {
+  let why = 'song not configured';
+  if (songP) {
     try {
-      const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 2500);
-      const r = await fetch(url, { method: 'HEAD', signal: ctl.signal }); clearTimeout(to);
-      const ct = r.headers.get('content-type') || '';
-      if (r.ok && !/text\/html/i.test(ct)) {
-        const el = new Audio(); el.src = url; el.preload = 'auto';
-        await new Promise((ok, bad) => { el.oncanplay = ok; el.onerror = bad; setTimeout(bad, 4000); el.load(); });
-        const src = ctx.createMediaElementSource(el);
-        const g = ctx.createGain(); g.gain.value = 0; const dk = ctx.createGain();
-        src.connect(dk); dk.connect(g); g.connect(out);
-        let vol = getVolume();
-        return {
-          kind: 'file',
-          start() { el.currentTime = 0; el.play().catch(() => {}); g.gain.setValueAtTime(0, ctx.currentTime); g.gain.linearRampToValueAtTime(vol, ctx.currentTime + 2); },
-          setSection() {}, finale() {},
-          setVolume(v) { if (v !== vol) { vol = v; g.gain.setTargetAtTime(v, ctx.currentTime, 0.1); } },
-          duck(on) { dk.gain.setTargetAtTime(on ? 0.3 : 1, ctx.currentTime, on ? 0.25 : 0.8); },
-          fadeOut(sec = 3) { g.gain.cancelScheduledValues(ctx.currentTime); g.gain.setValueAtTime(g.gain.value, ctx.currentTime); g.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + sec); setTimeout(() => el.pause(), sec * 1000 + 100); },
-          stop() { g.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => { el.pause(); try { src.disconnect(); } catch (e) { /* */ } }, 900); },
-        };
-      }
-    } catch (e) { /* fall through to the generated score */ }
+      const m = makeSong(ctx, out, await songP);
+      console.info('[film] music: dorothea (mp3 decoded)');
+      return m;
+    } catch (e) { why = e && e.message ? e.message : String(e); }
   }
+  console.info(`[film] music: procedural score (${why})`);
   return { kind: 'score', ...createScore(ctx, out, { volume: getVolume() }) };
 }
 
@@ -293,7 +344,7 @@ function slideEl(s) {
     inner = `<div class="fs-flightbg"></div>${photo ? `<div class="fs-pic">${media(s, true)}</div>` : ''}${flightSVG()}<div class="fs-shade"></div>${textBlock(s)}`;
   } else if (s.kind === 'closing') {
     inner = `<div class="fs-close">${textBlock(s)}</div>`;
-  } else if (photo && s.motion && s.kind === 'friend' && Array.isArray(s.motion.shots) && s.motion.shots.length) {
+  } else if (hasMotion(s)) {
     cls += ` has-photo fs-motion${PHONE ? ' mo-lite' : ''}`;
     inner = motionMarkup(s);
   } else if (photo) {
@@ -343,15 +394,20 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
   requestAnimationFrame(() => film.classList.add('in'));
 
   const ctx = getCtx();
-  let out = null, voiceOut = null, music = null, musicP = null, reelSong = null, song = null;
+  let out = null, voiceOut = null, music = null, musicP = null, excerptsP = [], songStart = 0;
   if (ctx) {
-    out = ctx.createGain(); out.gain.value = 1; out.connect(ctx.destination);
-    voiceOut = ctx.createGain(); voiceOut.gain.value = Math.min(1, getVolume() * 1.25); voiceOut.connect(ctx.destination);
-    musicP = makeMusic(ctx, out).then((m) => { music = m; return m; }).catch(() => null);
+    // testing: ?mute routes the film's output into a MediaStream instead of the speakers (every gain and timing still runs);
+    // with ?debug as well the stream is exposed as window.__filmAudioStream
+    let sink = ctx.destination;
+    const qs = new URLSearchParams(location.search);
+    if (qs.has('mute') && ctx.createMediaStreamDestination) { const md = ctx.createMediaStreamDestination(); sink = md; if (qs.has('debug')) window.__filmAudioStream = md.stream; }
+    out = ctx.createGain(); out.gain.value = 1; out.connect(sink);
+    voiceOut = ctx.createGain(); voiceOut.gain.value = Math.min(1, getVolume() * 1.25) * VOICE_TRIM; voiceOut.connect(sink);
+    const songP = SLIDESHOW && SLIDESHOW.music && SLIDESHOW.musicMeta ? loadSong(ctx, SLIDESHOW.music, SLIDESHOW.musicMeta) : null;
+    if (songP) songP.catch(() => {}); // handled in makeMusic
+    musicP = makeMusic(ctx, out, songP).then((m) => { music = m; return m; }).catch(() => null);
     // voice-note excerpts decode in the background while the opening plays
-    // the reel's song decodes now too, so the reel never waits on it (a failure just leaves the procedural reel)
-    if (SLIDESHOW && SLIDESHOW.reelMusic && slides.some((s) => s.kind === 'reel')) loadReelSong(ctx, SLIDESHOW.reelMusic).then((x) => { reelSong = x; }).catch(() => { reelSong = null; });
-    slides.filter((s) => s.kind === 'friend' && s.note && s.note.audio).forEach((s) => { prepExcerpt(ctx, s.note).then((x) => { s.excerpt = x; }).catch(() => { s.excerpt = null; }); });
+    excerptsP = slides.filter((s) => s.kind === 'friend' && s.note && s.note.audio).map((s) => prepExcerpt(ctx, s.note).then((x) => { s.excerpt = x; }).catch(() => { s.excerpt = null; }));
   }
   duck(true); // hush the game's own sound (fireworks, ambience) under the film
 
@@ -364,18 +420,6 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     const { src, g } = voiceSrc; voiceSrc = null;
     try { g.gain.cancelScheduledValues(ctx.currentTime); g.gain.setTargetAtTime(0, ctx.currentTime, fade / 3); src.stop(ctx.currentTime + fade + 0.05); } catch (e) { /* */ }
     if (music) music.duck(false);
-  }
-  // the reel's song: its own gain straight into `out` (so voice ducking never touches it); the score is hushed under it
-  const songLevel = () => Math.min(1, getVolume() * 1.25);
-  function stopSong(fade = 0.25, restore = true) {
-    if (!song) return;
-    const { src, g } = song, hushed = song.hushed; song = null;
-    try {
-      const now = ctx.currentTime;
-      g.gain.cancelScheduledValues(now); g.gain.setValueAtTime(g.gain.value, now); g.gain.setTargetAtTime(0, now, fade / 4);
-      src.stop(now + fade + 0.05);
-    } catch (e) { /* already ended */ }
-    if (hushed && restore && music && music.hush) music.hush(false, 1.2);
   }
   function playVoice(s, el) {
     const ex = s.excerpt; if (!ex || !ctx) return 0;
@@ -430,29 +474,28 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     const reel = s.reel || createReel({ videos: s.videos });
     s.reel = null;
     el.appendChild(reel.el);
-    // Cut on the reel song when it is decoded and the context is running: the procedural score is hushed (not entered), the song
-    // is scheduled at T0 on the audio clock, and the film clock's drop is T0-relative: the time until T0, plus the song's drop,
-    // plus the output latency (the sound leaves the speaker that much after the context time). Otherwise cut on the score's
-    // beat clock (the groove drops on a bar line); with an mp3 or no audio, a fixed beat.
-    let clk = null, withSong = false;
-    if (reelSong && ctx && ctx.state === 'running' && music && music.hush && music.kind === 'score') {
-      try {
-        const now = ctx.currentTime, T0 = now + 0.1, lat = ctx.outputLatency || ctx.baseLatency || 0;
-        const src = ctx.createBufferSource(); src.buffer = reelSong.buf;
-        const g = ctx.createGain(); g.gain.value = songLevel();
-        src.connect(g); g.connect(out);
-        src.onended = () => { try { src.disconnect(); g.disconnect(); } catch (e) { /* */ } };
-        src.start(T0);
-        music.hush(true, 0.4);
-        song = { src, g, hushed: true, T0, lat, meta: reelSong.meta };
-        const elapsed = Math.max(0, (performance.now() - slideStart) / 1000); // the slide clock started a moment before this ran
-        clk = { dropAt: (T0 - now) + elapsed + reelSong.meta.dropAt + lat, beat: reelSong.meta.cutBeat };
-        withSong = true;
-      } catch (e) { song = null; clk = null; }
-    }
-    if (!withSong && music && music.enterReel && ctx) {
-      const c = music.enterReel();
-      if (c) clk = { dropAt: c.drop - ctx.currentTime + (ctx.outputLatency || ctx.baseLatency || 0), beat: c.beat };
+    // On the film's song: read where the song is now (context time minus its start, minus the output latency, since that is what is
+    // being heard) and put the reel's drop on the next chorus entry if one is 1.5-6 s away (reel.start copes: whole-beat pre-drop cuts counted back), else on the next bar line >= 3 s away.
+    // Pre-drop cuts are whole `cutBeat`s counted back from the drop, post-drop cuts half-beats, so every cut sits on the song's beat grid.
+    // On the procedural score: cut on its beat clock (the groove drops on a bar line). With no audio at all: a fixed beat.
+    let clk = null, how = 'fixed beat';
+    if (music && music.kind === 'song' && ctx && ctx.state === 'running' && music.pos() > 0) {
+      const m = music.meta, lat = ctx.outputLatency || ctx.baseLatency || 0;
+      const elapsed = Math.max(0, (performance.now() - slideStart) / 1000); // the slide clock started a moment before this ran
+      const heard = music.pos() - lat - elapsed; // song position at the slide's t = 0
+      const ch = m.choruses.find((c) => c - heard >= CHORUS_WINDOW[0] && c - heard <= CHORUS_WINDOW[1]);
+      const bar = m.bar || m.beat * 4, ph = m.downbeatPhase || 0;
+      const drop = ch !== undefined ? ch : ph + Math.ceil((heard + 3 - ph) / bar) * bar;
+      clk = { dropAt: drop - heard, beat: m.cutBeat || m.beat * 2 };
+      how = ch !== undefined ? 'chorus entry' : 'next bar line';
+      music.boost(true);
+      console.info(`[film] reel on dorothea: drop on a ${how} at song ${drop.toFixed(2)} s, ${clk.dropAt.toFixed(2)} s into the reel (song at ${heard.toFixed(2)} s)`);
+    } else {
+      console.info(`[film] reel on ${music ? music.kind : 'no'} music (${music && music.kind === 'song' ? 'ctx ' + (ctx && ctx.state) : 'song not in use'})`);
+      if (music && music.enterReel && ctx) {
+        const c = music.enterReel();
+        if (c) { clk = { dropAt: c.drop - ctx.currentTime + (ctx.outputLatency || ctx.baseLatency || 0), beat: c.beat }; how = 'score clock'; }
+      }
     }
     if (!clk) {
       const bpm = +(SLIDESHOW && SLIDESHOW.musicBpm), drop = +(SLIDESHOW && SLIDESHOW.musicReelDropAt);
@@ -460,23 +503,20 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     }
     reel.start(clk);
     s.len = reel.duration;
-    // hand the next bar back to the piano just before the reel's last cut ends (a bar line)
-    const nextSection = (slides[i + 1] && slides[i + 1].section) || 'depart';
-    // Timing window (music.js): the score queues the next bar once it is < 0.45s away, and setSection()
-    // cuts the still-sounding groove bar if > 0.8s remain. So fire ~0.62s before the bar line, in audible
-    // time (the reel clock runs `lat` behind the audio context). A wider margin would clip the last bar.
-    const lat = (ctx && (ctx.outputLatency || ctx.baseLatency)) || 0;
-    if (withSong) {
-      // the song carries its own 0.5 s fade-out: bring the piano back under that tail, gently, 0.8 s before the reel ends
-      const mine = song;
-      later(() => { if (idx === i && song === mine) { music.setSection(nextSection); music.hush(false, 1.4); song.hushed = false; } }, Math.max(0, (s.len - 0.8) * 1000));
-    } else if (music) later(() => { if (idx === i) music.setSection(nextSection); }, Math.max(0, (s.len - 0.62 - lat) * 1000));
+    if (music && music.kind === 'score') {
+      // hand the next bar back to the piano just before the reel's last cut ends (a bar line)
+      // Timing window (music.js): the score queues the next bar once it is < 0.45s away, and setSection()
+      // cuts the still-sounding groove bar if > 0.8s remain. So fire ~0.62s before the bar line, in audible
+      // time (the reel clock runs `lat` behind the audio context). A wider margin would clip the last bar.
+      const nextSection = (slides[i + 1] && slides[i + 1].section) || 'depart';
+      const lat = (ctx && (ctx.outputLatency || ctx.baseLatency)) || 0;
+      later(() => { if (idx === i) music.setSection(nextSection); }, Math.max(0, (s.len - 0.62 - lat) * 1000));
+    }
     return { kind: 'reel', inner: reel, update: (t) => reel.update(t), dispose: () => reel.dispose() };
   }
 
   function show(i) {
     stopVoice();
-    stopSong();
     const prev = cur;
     if (prev) { prev.classList.remove('on'); prev.classList.add('off'); retire(prev); later(() => prev.remove(), 2200); }
     idx = i; const s = slides[i];
@@ -484,7 +524,8 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     cur = slideEl(s);
     stage.appendChild(cur);
     slideStart = shownAt = performance.now();
-    s.len = s.dur;
+    s.len = slideLength(s);
+    if (music && music.boost) music.boost(false);
     if (music && s.kind !== 'reel') music.setSection(s.section);
     if (s.kind === 'wormhole' || s.kind === 'reel') {
       const seg = s.kind === 'wormhole' ? mountWormhole(s, cur) : mountReel(s, cur, i);
@@ -498,7 +539,6 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
       } catch (e) { /* no beat clock: cuts stay on the words */ }
       const seg = mountMotion(cur, s, { phone: PHONE, clk });
       seg.t0 = slideStart; cur._seg = seg; segs.add(seg); seg.update(0);
-      s.len = Math.max(s.len, VOICE_LEAD + seg.end); // without the voice excerpt the captions still get their full run
     }
     // Ken Burns on the photo (and its blurred backdrop)
     const kb = KB[i % KB.length];
@@ -506,7 +546,7 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     cur.querySelectorAll('.fs-pic img, .fs-bg img, .fs-pic video, .fs-bg video').forEach((im) => {
       try { im.animate([{ transform: kb[0] }, { transform: kb[1] }], { duration: (s.dur + 2.5) * 1000, easing: 'linear', fill: 'both' }); } catch (e) { /* */ }
     });
-    if (s.kind === 'friend') { const extra = playVoice(s, cur); if (extra) s.len = Math.max(s.dur, extra, cur._seg && cur._seg.kind === 'motion' ? VOICE_LEAD + cur._seg.end : 0); }
+    if (s.kind === 'friend') playVoice(s, cur); // s.len (slideLength) already covers the excerpt and the motion piece
     if (s.kind === 'flight') animateFlight(cur, s.len);
     if (s.kind === 'final' && music) music.finale();
     if (s.kind === 'closing') {
@@ -546,8 +586,7 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     if (hold) slideStart += now - lastNow; // paused (debug/testing): freeze the slide clock
     lastNow = now;
     if (music) music.setVolume(getVolume());
-    if (song) song.g.gain.setTargetAtTime(songLevel(), ctx.currentTime, 0.1);
-    if (voiceOut) voiceOut.gain.value = Math.min(1, getVolume() * 1.25);
+    if (voiceOut) voiceOut.gain.value = Math.min(1, getVolume() * 1.25) * VOICE_TRIM;
     const live = cur && cur._seg;
     if (live) live.update((now - slideStart) / 1000);
     segs.forEach((g) => { if (g !== live) g.update((now - g.t0) / 1000); });
@@ -573,7 +612,6 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
     segs.forEach((g) => { lastDisposed = { kind: g.kind, after: g.dispose() }; }); segs.clear();
     slides.forEach((s) => { if (s.atlas) s.atlas.dispose(); if (s.reel) { s.reel.dispose(); s.reel = null; } });
     stopVoice(0.2);
-    stopSong(0.15, false);
     if (music) music.stop(); else if (musicP) musicP.then((m) => m && m.stop());
     duck(false);
     film.classList.add('out');
@@ -600,16 +638,35 @@ export function playSlideshow({ onDone = () => {}, onOpaque = () => {} } = {}) {
   film.querySelector('.fs-skip').addEventListener('pointerup', (e) => e.stopPropagation());
   film.addEventListener('pointerup', (e) => { if (e.target.closest('.fs-skip')) return; if (!started) begin(); else next(); });
 
+  // nominal length of the film in seconds: to the reel's mount, and to the end (friend slides stretch to their voice excerpt)
+  function plan() {
+    let t = 0, reelAt = -1;
+    for (const s of slides) {
+      if (s.kind === 'reel') { reelAt = t; t += REEL_DROP_IN + REEL_POST; continue; } // pre-drop cuts + 8 bars of half-beat cuts
+      t += slideLength(s);
+    }
+    return { reelAt, len: t + DUR.silence + 1.2 };
+  }
+
   async function begin() {
     if (started || done) return;
     if (ctx && ctx.state !== 'running') { try { await ctx.resume(); } catch (e) { /* */ } }
     if (started || done) return;
     started = true; filmStart = performance.now();
     film.querySelector('.fs-tap').hidden = true;
-    const m = await Promise.race([musicP || Promise.resolve(null), new Promise((r) => setTimeout(() => r(null), 3000))]);
+    // the song (fetched and decoded since the film was created) gets up to 8 s, the voice excerpts up to 3 s (their lengths set the plan)
+    const m = await Promise.race([musicP || Promise.resolve(null), new Promise((r) => setTimeout(() => r(null), 8000))]);
+    if (done) return;
+    await Promise.race([Promise.all(excerptsP), new Promise((r) => setTimeout(r, 3000))]);
     if (done) return;
     if (m && !music) music = m;
-    if (music) music.start(2.4);
+    if (!music) console.info('[film] music: none ready after 8 s, the film plays without it');
+    if (music && music.kind === 'song') {
+      const p = plan(), o = p.reelAt >= 0 ? music.plan(p.reelAt + REEL_DROP_IN, p.len) : 0; // aim the reel's drop mid-window, on a chorus
+      console.info(`[film] song starts at ${o.toFixed(2)} s; nominal film ${p.len.toFixed(1)} s, reel mounts at ${p.reelAt.toFixed(1)} s`);
+      music.start(2.4, o);
+    } else if (music) music.start(2.4);
+    filmStart = performance.now();
     show(0);
   }
 

@@ -18,7 +18,7 @@ const PRE = [
   P('05-tandon/sofa-film-peace'), // only reached by the procedural score's longer (5-beat) intro; the song's intro is exactly 4 cuts
 ];
 // After the drop: n = length in half-beats. fx: flash | whip. 32 half-beats = 8 bars of the reel song, in four 8-half-beat
-// phrases (music/reel-dorothea.json phraseBoundaries): longer holds and the videos open phrases (half-beats 8, 16, 24),
+// phrases (the song's 2 s bars in public/music/dorothea.json): longer holds and the videos open phrases (half-beats 8, 16, 24),
 // fast single cuts carry the rest. The procedural score's groove loops, so 32 half-beats is simply 4 bars there.
 const POST = [
   // phrase 1 (0-8): garba, the cat, the summit

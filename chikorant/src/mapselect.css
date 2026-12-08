@@ -35,6 +35,7 @@
 .msIdx { position: absolute; right: 18px; top: 10px; font: 400 64px/1 var(--tall); color: transparent; -webkit-text-stroke: 1px rgba(236,232,225,.45); }
 .msInfo { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 26px 22px; }
 .msName { font: 400 clamp(40px, 5.4vw, 92px)/.9 var(--tall); letter-spacing: 2px; text-shadow: 0 4px 0 rgba(0,0,0,.25); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msNotes { font: 800 10px var(--sans); letter-spacing: 3px; color: var(--gold); opacity: .85; margin-top: 8px; } .msNotes:empty { display: none; } .msNotes.done { opacity: 1; }
 .msSub { font: 500 13px/1.5 var(--sans); opacity: .82; margin: 8px 0 0; max-width: 46ch; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .msCheck { position: absolute; right: 0; top: 18px; font: 400 16px/1 var(--disp); letter-spacing: 4px; padding: 6px 16px 5px 14px; background: var(--gold); color: var(--navy); transform: translateX(105%); transition: transform .3s cubic-bezier(.2,.8,.2,1); }
 .msCheck::before { content: '✓ '; }

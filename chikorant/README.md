@@ -15,13 +15,15 @@ npm run preview   # serve dist/ locally
 ## Adding a voice note (the only thing you should need to edit)
 
 1. Drop the files in `public/vm/<name>.mp3` and `public/m/<name>.jpg`.
-2. Add one line to `VOICE_NOTES` in `src/config.js`:
+2. Add one line to `VOICE_NOTES` in `src/config.js`, with `map` set to the map whose match should unlock it (`'zyoin'` or `'garba'`, the ids in `MAPS`):
 
 ```js
-{ from: 'Name', photo: 'm/name.jpg', audio: 'vm/name.mp3', line: 'Danced like nobody was watching. Name checks in.' },
+{ map: 'zyoin', from: 'Name', photo: 'm/name.jpg', audio: 'vm/name.mp3', line: 'Danced like nobody was watching. Name checks in.' },
 ```
 
-Round 1 unlocks note 1, round 2 unlocks note 2, and so on. Round 3 currently shows its "another voice note is on its way" placeholder. When you add more notes than there are combat rounds, bonus rounds are generated automatically before the final "Plant the Cake" round. Every note can also be replayed from the ending screen.
+Notes are split per map: she picks one map per match and plays both to hear everything. In a match on a map, the first combat round with that `map` in `ROUNDS` unlocks the first note with that `map`, the second round the second note, and so on. Today ZYOIN HQ gives Berry (The Beige Office) and Tandon (Summit Season); GARBA NIGHT gives Omar (Garba Night) and Patil (Dandiya Rush). Both matches end with the final "Plant the Cake" round. A map with more notes than rounds gets bonus rounds automatically before the final round; a round with no note shows its "another voice note is on its way" placeholder. To add a round, add an entry with `map`, `title` and `bots` to `ROUNDS`.
+
+Unlocked notes are remembered across matches in `localStorage` (`chikorant.unlocked`). The ending screen replays only the unlocked ones and says which map the rest are waiting on; `unlockedNotes()` in `src/config.js` returns them in `VOICE_NOTES` order.
 
 Round titles, bot names and the ending text are also in `src/config.js`.
 

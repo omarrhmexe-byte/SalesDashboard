@@ -1,7 +1,7 @@
 // DOM-side UI: HUD widgets, agent select, unlock card, death + ending screens.
 import { sfx, duck } from './audio.js';
 import { duotone } from './textures.js';
-import { PORTRAIT, ENDING, VOICE_NOTES } from './config.js';
+import { PORTRAIT, ENDING, VOICE_NOTES, MAPS, unlockedNotes } from './config.js';
 
 export const $ = (id) => document.getElementById(id);
 const show = (id, on = true) => { $(id).hidden = !on; };
@@ -162,9 +162,15 @@ export function showEnding(onAgain, onReplay) {
   $('xoxo').textContent = ENDING.signoff; $('xoxo').style.animationDelay = `${0.6 + ENDING.lines.length * 0.55 + 0.3}s`;
   $('gg').textContent = ENDING.title;
   const notes = $('notes');
-  notes.innerHTML = VOICE_NOTES.map((n, i) => `<button data-i="${i}"><img src="${n.photo}" alt="">${n.from.toUpperCase()} ▶</button>`).join('');
+  const got = unlockedNotes();
+  notes.innerHTML = got.map((n, i) => `<button data-i="${i}"><img src="${n.photo}" alt="">${n.from.toUpperCase()} ▶</button>`).join('');
+  // notes still locked behind the other map(s): say where they are waiting
+  const waiting = MAPS.map((m) => ({ m, n: VOICE_NOTES.filter((v) => v.map === m.id && !got.includes(v)).length })).filter((x) => x.n);
+  $('notesMore').textContent = waiting.map(({ m, n }) => `${n} more voice note${n === 1 ? ' is' : 's are'} waiting on ${m.name}.`).join(' ');
+  $('notesMore').hidden = !waiting.length;
+  $('notesLbl').hidden = !got.length; notes.style.display = got.length ? '' : 'none';
   notes.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
-    const n = VOICE_NOTES[+b.dataset.i];
+    const n = got[+b.dataset.i];
     const was = b.classList.contains('on');
     notes.querySelectorAll('button').forEach((x) => x.classList.remove('on'));
     if (endAudio) { endAudio.pause(); endAudio = null; duck(false); }
@@ -216,7 +222,7 @@ export function buildMapSelect(maps) {
       <div class="msArt">${MAP_ART[m.id] || MAP_ART_DEFAULT}<img class="msShot" alt=""></div>
       <div class="msShade"></div>
       <span class="msTag">${m.tag || 'MAP'}</span><span class="msIdx">${String(i + 1).padStart(2, '0')}</span>
-      <div class="msInfo"><div class="msName">${m.name}</div><p class="msSub">${m.sub || ''}</p></div>
+      <div class="msInfo"><div class="msName">${m.name}</div><p class="msSub">${m.sub || ''}</p><div class="msNotes"></div></div>
       <div class="msSoon"><b>COMING SOON</b><small>This map is still being built</small></div>
       <div class="msCheck">SELECTED</div>
       <i class="msC tl"></i><i class="msC tr"></i><i class="msC bl"></i><i class="msC br"></i>
@@ -255,6 +261,18 @@ function confirmMap() {
   $('mapsel').classList.add('confirmed');
   if (mapSel.onConfirm) mapSel.onConfirm(mapSel.picked);
 }
+// Small "2 VOICE NOTES" line on each card, with a ✓ once that map's notes are all unlocked.
+function refreshMapNotes() {
+  const got = unlockedNotes();
+  for (const m of mapSel.maps) {
+    const all = VOICE_NOTES.filter((v) => v.map === m.id), el = cardOf(m.id);
+    if (!el) continue;
+    const done = all.length && all.every((v) => got.includes(v));
+    const tag = el.querySelector('.msNotes');
+    tag.textContent = all.length ? `${all.length} VOICE NOTE${all.length === 1 ? '' : 'S'}${done ? ' ✓' : ''}` : '';
+    tag.classList.toggle('done', !!done);
+  }
+}
 export function setMapAvailable(id, ok) {
   const el = cardOf(id); if (!el) return;
   el.disabled = !ok; el.classList.toggle('soon', !ok);
@@ -271,6 +289,7 @@ export function openMapSelect({ current, available, preview, onConfirm }) {
   Object.assign(mapSel, { busy: false, picked: null, onConfirm });
   $('msCards').querySelectorAll('.msCard').forEach((c) => { c.classList.remove('picked'); c.setAttribute('aria-pressed', 'false'); });
   show('mapsel');
+  refreshMapNotes();
   // availability first (cheap), then pre-select the loaded map, then snapshots one at a time
   (async () => {
     for (const m of mapSel.maps) setMapAvailable(m.id, await available(m.id));

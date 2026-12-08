@@ -3,38 +3,50 @@
 //
 //  ADDING A VOICE NOTE (the only thing you should ever need to touch):
 //    1. Drop the files in   public/vm/<name>.mp3   and   public/m/<name>.jpg
-//    2. Add ONE line to VOICE_NOTES below.
+//    2. Add ONE line to VOICE_NOTES below, with `map: 'zyoin'` or `map: 'garba'`
+//       (an id from MAPS) to say which map's match unlocks it.
 //
-//  Round N (1, 2, 3...) unlocks VOICE_NOTES[N-1]. If there are more notes than
-//  combat rounds, bonus rounds are generated automatically before the final
-//  "Plant the Cake" round. If a round has no note yet, its `pending` text shows.
+//  Notes are split per map: she picks one map per match, and has to play both to hear
+//  them all. In a match on map M, the Nth combat round with `map: M` in ROUNDS unlocks the
+//  Nth note with `map: M` in VOICE_NOTES. If a map has more notes than rounds, bonus rounds
+//  are generated automatically before the final "Plant the Cake" round. If a round has no
+//  note, its `pending` text shows. Unlocked notes persist across matches in localStorage
+//  ('chikorant.unlocked'); unlockedNotes() lists them for the ending screen and the film.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const VOICE_NOTES = [
-  { from: 'Berry',  photo: 'p/06-crew/berry-and-maria-car.jpg',  audio: 'vm/berry.mp3',  excerpt: [17.65, 11.2], line: 'First blood. Berry has something to say.' },
-  { from: 'Tandon', photo: 'p/02-office-gcc/hpe-mirror-selfie.jpg', audio: 'vm/tandon.mp3', excerpt: [139.03, 14.6], line: 'Partnerships, secured. Your accomplice checks in.' },
-  { from: 'Omar',   photo: 'p/04-garba/navratri-five.jpg', audio: 'vm/omar.mp3', excerpt: [95.09, 16.3], line: 'Serious, conventional, and somehow still in the circle. Omar checks in.' },
-  { from: 'Patil',  photo: 'p/04-garba/navratri-selfie-faces.jpg', audio: 'vm/patil.mp3', excerpt: [31.8, 16.05], line: 'Two months in and it already feels like years. Patil checks in.' },
-  // { from: 'Name', photo: 'm/name.jpg', audio: 'vm/name.mp3', line: 'Danced like nobody was watching. Name checks in.' },
+  { map: 'zyoin', from: 'Berry',  photo: 'p/06-crew/berry-and-maria-car.jpg',  audio: 'vm/berry.mp3',  excerpt: [17.65, 11.2], line: 'First blood. Berry has something to say.' },
+  { map: 'zyoin', from: 'Tandon', photo: 'p/02-office-gcc/hpe-mirror-selfie.jpg', audio: 'vm/tandon.mp3', excerpt: [139.03, 14.6], line: 'Partnerships, secured. Your accomplice checks in.' },
+  { map: 'garba', from: 'Omar',   photo: 'p/04-garba/navratri-five.jpg', audio: 'vm/omar.mp3', excerpt: [95.09, 16.3], line: 'Serious, conventional, and somehow still in the circle. Omar checks in.' },
+  { map: 'garba', from: 'Patil',  photo: 'p/04-garba/navratri-selfie-faces.jpg', audio: 'vm/patil.mp3', excerpt: [31.8, 16.05], line: 'Two months in and it already feels like years. Patil checks in.' },
+  // { map: 'zyoin', from: 'Name', photo: 'm/name.jpg', audio: 'vm/name.mp3', line: 'Danced like nobody was watching. Name checks in.' },
 ];
 
-// Combat rounds, in order. `bots` are the Deadline Bots' name tags.
+// Combat rounds, in order within each map. `bots` are the Deadline Bots' name tags.
 export const ROUNDS = [
   {
+    map: 'zyoin',
     title: 'The Beige Office',
     bots: ['DEADLINE', 'PER MY LAST EMAIL', 'BEIGE WALL', 'MONDAY'],
   },
   {
+    map: 'zyoin',
     title: 'Summit Season',
     bots: ['NO SPONSOR', 'CALENDAR CLASH', 'LANYARD TANGLE', 'REPLY ALL', 'SCOPE CREEP'],
   },
   {
+    map: 'garba',
     title: 'Garba Night',
     bots: ['WRONG STEP', "WHO'S WATCHING", 'STAGE FRIGHT', 'OVERTHINKING', 'BAD ANGLE', 'SELF DOUBT'],
   },
+  {
+    map: 'garba',
+    title: 'Dandiya Rush',
+    bots: ['OFF BEAT', 'STICK TANGLE', 'SORE FEET', 'DUPATTA TRIP', 'ONE MORE ROUND'],
+  },
 ];
 
-// Used to name bots in auto-generated bonus rounds (when VOICE_NOTES outgrows ROUNDS).
+// Used to name bots in auto-generated bonus rounds (when a map's notes outgrow its ROUNDS).
 export const BONUS_BOT_NAMES = [
   'CIRCLE BACK', 'QUICK SYNC', 'OUT OF OFFICE', 'LOW BATTERY', 'TRAFFIC ON ORR',
   'VISA QUEUE', 'LAST MINUTE', 'UNREAD 99+', 'BAD WIFI', 'AUTO-REPLY',
@@ -62,18 +74,43 @@ export const ENDING = {
   signoff: 'XOXO',
 };
 
-// Build the full round list (combat rounds + any bonus rounds + final).
-export function buildRoundList() {
-  const list = ROUNDS.map((r, i) => ({ ...r, index: i, note: VOICE_NOTES[i] || null }));
+// Build the round list for a match on `mapId`: that map's combat rounds (each with the
+// matching note), any bonus rounds for leftover notes, then the final round.
+export function buildRoundList(mapId) {
+  const notes = VOICE_NOTES.filter((n) => n.map === mapId);
+  const list = ROUNDS.filter((r) => r.map === mapId).map((r, i) => ({ ...r, index: i, note: notes[i] || null }));
   let b = 0;
-  for (let i = ROUNDS.length; i < VOICE_NOTES.length; i++) {
+  for (let i = list.length; i < notes.length; i++) {
     const n = 4 + (i % 3);
     const bots = [];
     for (let k = 0; k < n; k++) bots.push(BONUS_BOT_NAMES[(b++) % BONUS_BOT_NAMES.length]);
-    list.push({ title: `Bonus Round · ${VOICE_NOTES[i].from}`, bots, index: i, note: VOICE_NOTES[i] });
+    list.push({ map: mapId, title: `Bonus Round · ${notes[i].from}`, bots, index: i, note: notes[i] });
   }
   list.push({ ...FINAL_ROUND, final: true, index: list.length, note: null });
   return list;
+}
+
+// ── unlocked voice notes (persist across matches) ──
+const UNLOCK_KEY = 'chikorant.unlocked';
+const noteKey = (n) => `${n.map}:${n.from}`;
+const memUnlocked = new Set(); // fallback when storage is blocked, so this session still works
+function readUnlocked() {
+  let a = [];
+  try { a = JSON.parse(localStorage.getItem(UNLOCK_KEY) || '[]'); if (!Array.isArray(a)) a = []; } catch (e) { a = []; }
+  return [...new Set([...a, ...memUnlocked])];
+}
+// Mark a note as unlocked (called when its round is won). Safe if storage is unavailable.
+export function unlockNote(note) {
+  if (!note) return;
+  const have = readUnlocked(), k = noteKey(note);
+  if (have.includes(k)) return;
+  memUnlocked.add(k);
+  try { localStorage.setItem(UNLOCK_KEY, JSON.stringify([...have, k])); } catch (e) { /* storage unavailable */ }
+}
+// The unlocked VOICE_NOTES entries, in VOICE_NOTES order.
+export function unlockedNotes() {
+  const have = new Set(readUnlocked());
+  return VOICE_NOTES.filter((n) => have.has(noteKey(n)));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -141,10 +178,10 @@ export const MAP_PHOTOS = {
 //   relative to the reel). Leave both unset and the reel uses a fixed 0.9s beat with the drop at 1.8s.
 // A video slide may carry `rotate: -90` (degrees) if the clip was filmed sideways; the reel turns it upright.
 export const SLIDESHOW = {
-  // The reel's own song: a 20 s section (120 bpm, the hook drops at 4 s) that the reel's cuts are timed to. `meta` holds
-  // cutBeat / dropAt / duration. Optional: without it, or if either file fails to load, the reel cuts on the score's beat clock.
-  reelMusic: { src: 'music/reel-dorothea.mp3', meta: 'music/reel-dorothea.json' },
-  music: 'music/ending.mp3',
+  // The film's song ("dorothea"), played start to finish: `music` is the mp3, `musicMeta` its beat grid / chorus times
+  // (public/music/dorothea.json). The reel cuts on that grid. If either fails to load, the procedural piano score plays instead.
+  music: 'music/dorothea.mp3',
+  musicMeta: 'music/dorothea.json',
   // musicBpm: 128,
   // musicReelDropAt: 4.6,
   slides: [

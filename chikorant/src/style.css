@@ -336,6 +336,7 @@ button { font: inherit; color: inherit; }
 .notesLbl { font: 800 10px var(--sans); letter-spacing: 4px; opacity: .6; margin-top: 14px; }
 .notes { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 18px; }
 .notes button { display: flex; align-items: center; gap: 10px; min-height: 56px; background: rgba(15,25,35,.85); border: 1px solid rgba(236,232,225,.25); padding: 4px 16px 4px 4px; cursor: pointer; font: 400 20px var(--disp); letter-spacing: 2px; }
+.notesMore { font: 600 13px/1.5 var(--sans); letter-spacing: 1px; opacity: .7; margin: -8px 0 18px; }
 .notes button img { width: 48px; height: 48px; object-fit: cover; }
 .notes button.on { border-color: var(--red); background: rgba(255,70,85,.22); }
 

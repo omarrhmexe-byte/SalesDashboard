@@ -1,0 +1,17 @@
+{
+  "source": "Taylor Swift - dorothea (Official Lyric Video), full track, time axis unchanged, trimmed at 222.2 s, -16.5 LUFS",
+  "bpm": 120,
+  "beat": 0.5,
+  "bar": 2.0,
+  "downbeatPhase": 0.04,
+  "cutBeat": 1.0,
+  "duration": 222.2,
+  "choruses": [56.04, 146.04],
+  "sections": [
+    { "name": "intro", "t": 0.04 },
+    { "name": "verse 1", "t": 8.04 },
+    { "name": "chorus 1", "t": 56.04 },
+    { "name": "chorus 2", "t": 146.04 }
+  ],
+  "note": "beats fall at downbeatPhase + k * beat; bars at downbeatPhase + k * bar; chorus entries are bar lines"
+}

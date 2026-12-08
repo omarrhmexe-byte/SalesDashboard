@@ -8,7 +8,7 @@ import { ViewModel, damp2, FIRE_RATE, RECOIL_MAX, recoilKick, recoilSway, weapon
 import { Post } from './post.js';
 import { Input } from './input.js';
 import { sfx, startAmbience, stopAmbience, setVolume, getVolume } from './audio.js';
-import { buildRoundList, PLAYER_NAME, FINAL_ROUND } from './config.js';
+import { buildRoundList, unlockNote, PLAYER_NAME, FINAL_ROUND } from './config.js';
 import * as UI from './ui.js';
 import { setAniso, textSprite } from './textures.js';
 import { outlineMaterial, addOutlines } from './builder.js';
@@ -63,7 +63,7 @@ export class Game {
     this.plantLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: textSprite('PLANT THE CAKE HERE', '#FFC21A', 58), depthTest: false, transparent: true }));
     this.plantLabel.scale.set(6, 1.5, 1); this.plantLabel.position.set(this.map.dyn.plantCenter.x, 4.2, this.map.dyn.plantCenter.z); this.plantLabel.visible = false; this.plantLabel.renderOrder = 10; scene.add(this.plantLabel);
 
-    this.rounds = buildRoundList();
+    this.rounds = buildRoundList(this.mapId);
     this.score = { me: 0, them: 0 };
     this.state = 'menu'; this.paused = false; this.timeScale = 1;
     this.player = this.makePlayer();
@@ -319,6 +319,7 @@ export class Game {
 
   // ── round flow ───────────────────────────────────────────────────────────
   begin() { // called after LOCK IN + intro
+    this.rounds = buildRoundList(this.mapId); // each map has its own rounds and voice notes
     UI.show('hud'); if (this.mobile) { UI.show('touch'); document.body.classList.add('mobile'); }
     this.input.enabled = true;
     startAmbience();
@@ -388,6 +389,7 @@ export class Game {
     this.input.unlock(); this.input.enabled = false;
     const R = this.R; const nextIdx = this.roundIdx + 1;
     const next = this.rounds[nextIdx];
+    unlockNote(R.note);
     UI.showCard({
       winLabel: `ROUND ${this.roundIdx + 1} WIN${this.winLabel ? ' · ' + this.winLabel : ''}`,
       note: R.note, pending: R.pending, roundNum: this.roundIdx + 1,
